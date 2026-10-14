@@ -1,5 +1,5 @@
 /*
- * Copyright © 2017-2024  Kynetics, Inc.
+ * Copyright © 2017-2026  Kynetics, Inc. and others
  *
  * This program and the accompanying materials are made
  * available under the terms of the Eclipse Public License 2.0
@@ -163,7 +163,8 @@ data class HaraClientContext(
     val softDeploymentPermitProvider: DeploymentPermitProvider,
     val messageListeners: List<MessageListener>,
     val downloadBehavior: DownloadBehavior,
-    val forceDeploymentPermitProvider: DeploymentPermitProvider
+    val forceDeploymentPermitProvider: DeploymentPermitProvider,
+    val serverUrl: String
 ) : AbstractCoroutineContextElement(HaraClientContext) {
     companion object Key : CoroutineContext.Key<HaraClientContext>
 }

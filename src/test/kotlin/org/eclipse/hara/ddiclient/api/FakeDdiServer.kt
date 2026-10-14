@@ -30,8 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * Like hawkBit, it offers the deployments given to [deploy] one at a time, in order: the next one
  * once the client has closed the current one. Each deployment has one software module with one
- * artifact, served with both download links and its SHA-1, MD5 and SHA-256 hashes. The server
- * records every deployment feedback the client sends.
+ * artifact, served with its SHA-1, MD5 and SHA-256 hashes and, unless the artifact says otherwise,
+ * both download links. The server records every deployment feedback the client sends.
  *
  * [startClient] starts a client against it; [close] stops those clients and the server.
  */
@@ -44,7 +44,15 @@ class FakeDdiServer : AutoCloseable {
         val artifact: Artifact = Artifact("image.bin", "hello"),
     )
 
-    data class Artifact(val filename: String, val content: String)
+    /**
+     * An artifact and its download links: link name (`download`, `download-http`) to whether the
+     * link works. A link that doesn't work points at a path the server answers with 404.
+     */
+    data class Artifact(
+        val filename: String,
+        val content: String,
+        val links: Map<String, Boolean> = mapOf("download" to true, "download-http" to true),
+    )
 
     /** A deployment feedback, as the client sent it. */
     data class Feedback(val actionId: String, val execution: String, val finished: String, val details: List<String>)
@@ -54,6 +62,7 @@ class FakeDdiServer : AutoCloseable {
     private val queue = mutableListOf<Deployment>()
     private val closed = ConcurrentHashMap<String, CompletableFuture<Feedback>>()
     private val received = mutableListOf<Feedback>()
+    private val downloads = mutableListOf<String>()
     private val pollCount = AtomicInteger()
     private val clients = mutableListOf<HaraClient>()
 
@@ -75,6 +84,10 @@ class FakeDdiServer : AutoCloseable {
     /** Every deployment feedback received so far, in order. */
     val feedback: List<Feedback>
         get() = synchronized(received) { received.toList() }
+
+    /** The path of every artifact download requested so far, working or not, in order. */
+    val downloadRequests: List<String>
+        get() = synchronized(downloads) { downloads.toList() }
 
     // Taken once: MockWebServer.url() waits for the server's lock, which shutdown() holds while
     // requests are still being answered
@@ -165,7 +178,8 @@ class FakeDdiServer : AutoCloseable {
                 path == "$CONTROLLER/configData" -> MockResponse()
                 path.startsWith("$CONTROLLER/deploymentBase/") && path.endsWith("/feedback") -> onFeedback(path, request)
                 deployment != null -> deploymentAnswer(deployment, request)
-                path.startsWith(ARTIFACTS) -> artifact(path.removePrefix(ARTIFACTS))
+                path.startsWith(ARTIFACTS) -> artifact(path.removePrefix(ARTIFACTS)).also { onDownload(path) }
+                path.startsWith(MISSING) -> MockResponse().setResponseCode(404).also { onDownload(path) }
                 else -> MockResponse().setResponseCode(404)
             }
         }
@@ -185,6 +199,10 @@ class FakeDdiServer : AutoCloseable {
                 closedAction(actionId).complete(feedback)
             }
             return MockResponse()
+        }
+
+        private fun onDownload(path: String) {
+            synchronized(downloads) { downloads += path }
         }
 
         // <action id>/<file name>
@@ -207,7 +225,10 @@ class FakeDdiServer : AutoCloseable {
         private fun deploymentBase(deployment: Deployment): String {
             val artifact = deployment.artifact
             val bytes = artifact.content.toByteArray()
-            val url = "$serverUrl$ARTIFACTS${deployment.id}/${artifact.filename}"
+            val path = "${deployment.id}/${artifact.filename}"
+            val links = artifact.links.entries.joinToString(",") { (name, works) ->
+                """"$name":{"href":"$serverUrl${if (works) ARTIFACTS else MISSING}$path"}"""
+            }
             return """
                 {"id":"${deployment.id}",
                  "deployment":{"download":"${deployment.download}","update":"${deployment.update}",
@@ -217,7 +238,7 @@ class FakeDdiServer : AutoCloseable {
                        "hashes":{"sha1":"${bytes.hash("SHA-1")}","md5":"${bytes.hash("MD5")}",
                                  "sha256":"${bytes.hash("SHA-256")}"},
                        "size":${bytes.size},
-                       "_links":{"download":{"href":"$url"},"download-http":{"href":"$url"}}}]}]}}
+                       "_links":{$links}}]}]}}
             """
         }
 
@@ -243,6 +264,7 @@ class FakeDdiServer : AutoCloseable {
         const val CONTROLLER_ID = "fake-ddi-test"
         private const val CONTROLLER = "/$TENANT/controller/v1/$CONTROLLER_ID"
         private const val ARTIFACTS = "/artifacts/"
+        private const val MISSING = "/missing/"
         private const val POLLING_SLEEP = "00:00:01"
         private const val POLL_CHECK_MILLIS = 50L
 
