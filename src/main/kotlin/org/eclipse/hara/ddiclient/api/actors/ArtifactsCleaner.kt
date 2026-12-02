@@ -14,13 +14,16 @@ import org.eclipse.hara.ddiclient.api.PathResolver
 import org.eclipse.hara.ddiclient.api.actors.FileDownloader.Companion.DOWNLOADING_EXTENSION
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 /**
  * Removes the artifacts that the current update doesn't need from the artifacts directory.
  *
  * Only the files the client creates are removed: `<md5>`, `<md5>.md5` and `<md5>.downloading`.
  * Other files and directories are left alone, since the directory may be shared with the
- * integrator (e.g. /data/ota_package on Android).
+ * integrator (e.g. /data/ota_package on Android). Symbolic links are never followed nor removed,
+ * so nothing outside the directory is touched.
  */
 internal object ArtifactsCleaner {
 
@@ -39,7 +42,7 @@ internal object ArtifactsCleaner {
     private fun deleteClientFiles(dir: File, md5sToKeep: Set<String>) {
         dir.listFiles()?.forEach { file ->
             val md5 = CLIENT_FILE_NAME.matchEntire(file.name)?.groupValues?.get(1)
-            if (md5 != null && md5 !in md5sToKeep && file.isFile) {
+            if (md5 != null && md5 !in md5sToKeep && Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) {
                 LOG.info("Removing artifact file ${file.absolutePath}")
                 if (!file.delete()) {
                     LOG.warn("Can't remove artifact file ${file.absolutePath}")
@@ -49,14 +52,19 @@ internal object ArtifactsCleaner {
     }
 
     private fun cleanLegacyLayout(legacyRoot: File) {
+        if (!isRealDirectory(legacyRoot)) {
+            return
+        }
         legacyRoot.listFiles()
-            ?.filter { it.isDirectory && LEGACY_ACTION_DIR_NAME.matches(it.name) }
+            ?.filter { isRealDirectory(it) && LEGACY_ACTION_DIR_NAME.matches(it.name) }
             ?.forEach { actionDir ->
                 deleteClientFiles(actionDir, emptySet())
                 deleteIfEmpty(actionDir)
             }
         deleteIfEmpty(legacyRoot)
     }
+
+    private fun isRealDirectory(file: File) = Files.isDirectory(file.toPath(), NOFOLLOW_LINKS)
 
     private fun deleteIfEmpty(dir: File) {
         if (dir.list()?.isEmpty() == true && !dir.delete()) {

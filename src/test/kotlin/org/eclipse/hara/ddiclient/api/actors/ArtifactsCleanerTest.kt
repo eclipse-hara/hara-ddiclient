@@ -13,24 +13,29 @@ package org.eclipse.hara.ddiclient.api.actors
 import org.testng.Assert.assertEquals
 import org.testng.Assert.assertFalse
 import org.testng.Assert.assertTrue
+import org.testng.SkipException
 import org.testng.annotations.AfterMethod
 import org.testng.annotations.BeforeMethod
 import org.testng.annotations.Test
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 class ArtifactsCleanerTest {
 
     private lateinit var dir: File
+    private lateinit var outside: File
 
     @BeforeMethod
     fun createDir() {
         dir = Files.createTempDirectory("hara-artifacts-cleaner").toFile()
+        outside = Files.createTempDirectory("hara-artifacts-cleaner-outside").toFile()
     }
 
     @AfterMethod
     fun deleteDir() {
         dir.deleteRecursively()
+        outside.deleteRecursively()
     }
 
     @Test
@@ -95,6 +100,45 @@ class ArtifactsCleanerTest {
     }
 
     @Test
+    fun leavesSymbolicLinksAlone() {
+        outsideFiles(OLD, "$OLD.md5")
+        symlink("$dir/$OLD", "$outside/$OLD")
+        symlink("$dir/$OLD.md5", "$outside/$OLD.md5")
+
+        ArtifactsCleaner.clean(dir, emptySet())
+
+        assertEquals(names(dir), setOf(OLD, "$OLD.md5"))
+        assertEquals(names(outside), setOf(OLD, "$OLD.md5"))
+    }
+
+    @Test
+    fun doesNotFollowALinkedRootOfTheLayoutOfRelease200() {
+        outsideFiles("12/$OLD")
+        symlink("$dir/artifacts", "$outside")
+
+        ArtifactsCleaner.clean(dir, emptySet())
+
+        assertTrue(isSymlink(File(dir, "artifacts")))
+        assertTrue(File(outside, "12/$OLD").exists())
+    }
+
+    @Test
+    fun doesNotFollowLinksInTheLayoutOfRelease200() {
+        outsideFiles("12/$OLD", OTHER_CURRENT)
+        files("artifacts/13/notes.txt", "artifacts/14/$OLD")
+        symlink("$dir/artifacts/12", "$outside/12")
+        symlink("$dir/artifacts/13/$OTHER_CURRENT", "$outside/$OTHER_CURRENT")
+
+        ArtifactsCleaner.clean(dir, emptySet())
+
+        assertEquals(names(File(dir, "artifacts")), setOf("12", "13"))
+        assertTrue(isSymlink(File(dir, "artifacts/12")))
+        assertEquals(names(File(dir, "artifacts/13")), setOf("notes.txt", OTHER_CURRENT))
+        assertTrue(File(outside, "12/$OLD").exists())
+        assertTrue(File(outside, OTHER_CURRENT).exists())
+    }
+
+    @Test
     fun aMissingDirectoryIsNotAnError() {
         ArtifactsCleaner.clean(File(dir, "missing"), emptySet())
     }
@@ -102,6 +146,24 @@ class ArtifactsCleanerTest {
     private fun files(vararg paths: String) = paths.forEach {
         File(dir, it).apply { parentFile.mkdirs() }.writeText("content")
     }
+
+    private fun outsideFiles(vararg paths: String) = paths.forEach {
+        File(outside, it).apply { parentFile.mkdirs() }.writeText("outside")
+    }
+
+    private fun symlink(link: String, target: String) {
+        File(link).parentFile.mkdirs()
+        try {
+            Files.createSymbolicLink(File(link).toPath(), File(target).toPath())
+        } catch (e: UnsupportedOperationException) {
+            throw SkipException("Symbolic links not supported: $e")
+        } catch (e: IOException) {
+            // Windows without the privilege to create symbolic links
+            throw SkipException("Can't create a symbolic link: $e")
+        }
+    }
+
+    private fun isSymlink(file: File) = Files.isSymbolicLink(file.toPath())
 
     private fun names(dir: File) = dir.list()!!.toSet()
 
