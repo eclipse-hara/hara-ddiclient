@@ -14,6 +14,7 @@ import org.eclipse.hara.ddiclient.api.PathResolver
 import org.eclipse.hara.ddiclient.api.actors.FileDownloader.Companion.DOWNLOADING_EXTENSION
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
@@ -24,6 +25,11 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
  * Other files and directories are left alone, since the directory may be shared with the
  * integrator (e.g. /data/ota_package on Android). Symbolic links are never followed nor removed,
  * so nothing outside the directory is touched.
+ *
+ * In the artifacts directory a completed download `<md5>` and its `<md5>.md5` are removed only
+ * when that `<md5>.md5` contains the md5, as the client writes it after each download: a file
+ * that is only named like an artifact is kept. Release 2.0.0 didn't write `<md5>.md5`, so in its
+ * layout the names are enough.
  */
 internal object ArtifactsCleaner {
 
@@ -31,24 +37,50 @@ internal object ArtifactsCleaner {
 
     private val CLIENT_FILE_NAME = Regex("([0-9a-f]{32})(\\.md5|\\.$DOWNLOADING_EXTENSION)?")
 
+    private const val MD5_EXTENSION = ".md5"
+
     // Release 2.0.0 stored the artifacts in <dir>/artifacts/<actionId>/
     private val LEGACY_ACTION_DIR_NAME = Regex("[0-9]+")
 
     fun clean(dir: File, md5sToKeep: Set<String>) {
-        deleteClientFiles(dir, md5sToKeep)
+        deleteClientFiles(dir, md5sToKeep, checkMd5Files = true)
         cleanLegacyLayout(File(dir, PathResolver.ROOT))
     }
 
-    private fun deleteClientFiles(dir: File, md5sToKeep: Set<String>) {
-        dir.listFiles()?.forEach { file ->
-            val md5 = CLIENT_FILE_NAME.matchEntire(file.name)?.groupValues?.get(1)
-            if (md5 != null && md5 !in md5sToKeep && Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) {
+    private fun deleteClientFiles(dir: File, md5sToKeep: Set<String>, checkMd5Files: Boolean) {
+        // Every file is checked before any is removed: removing an <md5>.md5 first would make
+        // its <md5> look like a file not created by the client
+        dir.listFiles()
+            ?.filter { isClientFileToRemove(it, md5sToKeep, checkMd5Files) }
+            ?.forEach { file ->
                 LOG.info("Removing artifact file ${file.absolutePath}")
                 if (!file.delete()) {
                     LOG.warn("Can't remove artifact file ${file.absolutePath}")
                 }
             }
+    }
+
+    private fun isClientFileToRemove(file: File, md5sToKeep: Set<String>, checkMd5Files: Boolean): Boolean {
+        val name = CLIENT_FILE_NAME.matchEntire(file.name) ?: return false
+        val md5 = name.groupValues[1]
+        if (md5 in md5sToKeep || !Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) {
+            return false
         }
+        return when {
+            !checkMd5Files -> true
+            name.groupValues[2] == MD5_EXTENSION -> isMd5FileOf(file, md5)
+            name.groupValues[2].isEmpty() -> isMd5FileOf(File(file.parentFile, md5 + MD5_EXTENSION), md5)
+            else -> true // <md5>.downloading
+        }
+    }
+
+    private fun isMd5FileOf(file: File, md5: String): Boolean = try {
+        Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) &&
+            file.length() == md5.length.toLong() &&
+            file.readText() == md5
+    } catch (e: IOException) {
+        LOG.warn("Can't read ${file.absolutePath}, keeping the artifact", e)
+        false
     }
 
     private fun cleanLegacyLayout(legacyRoot: File) {
@@ -58,7 +90,7 @@ internal object ArtifactsCleaner {
         legacyRoot.listFiles()
             ?.filter { isRealDirectory(it) && LEGACY_ACTION_DIR_NAME.matches(it.name) }
             ?.forEach { actionDir ->
-                deleteClientFiles(actionDir, emptySet())
+                deleteClientFiles(actionDir, emptySet(), checkMd5Files = false)
                 deleteIfEmpty(actionDir)
             }
         deleteIfEmpty(legacyRoot)

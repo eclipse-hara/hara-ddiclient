@@ -49,7 +49,8 @@ class ArtifactsCleanerTest {
 
     @Test
     fun removesTheFilesOfOldUpdates() {
-        files(CURRENT, OLD, "$OLD.md5", "$OLD.downloading")
+        files(CURRENT, "$OLD.downloading")
+        downloaded(OLD)
 
         ArtifactsCleaner.clean(dir, setOf(CURRENT))
 
@@ -58,7 +59,36 @@ class ArtifactsCleanerTest {
 
     @Test
     fun removesEveryClientFileWhenNothingIsNeeded() {
-        files(OLD, "$OLD.md5")
+        downloaded(OLD, OTHER_CURRENT)
+        files("$CURRENT.downloading")
+
+        ArtifactsCleaner.clean(dir, emptySet())
+
+        assertEquals(names(dir), emptySet<String>())
+    }
+
+    @Test
+    fun keepsAFileNamedLikeAnArtifactWithoutItsMd5File() {
+        files(OLD)
+
+        ArtifactsCleaner.clean(dir, emptySet())
+
+        assertEquals(names(dir), setOf(OLD))
+    }
+
+    @Test
+    fun keepsAFileNamedLikeAnArtifactWhoseMd5FileHasAnotherContent() {
+        files(OLD)
+        File(dir, "$OLD.md5").writeText(OTHER_CURRENT)
+
+        ArtifactsCleaner.clean(dir, emptySet())
+
+        assertEquals(names(dir), setOf(OLD, "$OLD.md5"))
+    }
+
+    @Test
+    fun removesAnMd5FileLeftWithoutItsArtifact() {
+        File(dir, "$OLD.md5").writeText(OLD)
 
         ArtifactsCleaner.clean(dir, emptySet())
 
@@ -145,6 +175,12 @@ class ArtifactsCleanerTest {
 
     private fun files(vararg paths: String) = paths.forEach {
         File(dir, it).apply { parentFile.mkdirs() }.writeText("content")
+    }
+
+    // A completed download, as FileDownloader leaves it: the artifact and <md5>.md5 with its md5
+    private fun downloaded(vararg md5s: String) = md5s.forEach {
+        File(dir, it).writeText("content")
+        File(dir, "$it.md5").writeText(it)
     }
 
     private fun outsideFiles(vararg paths: String) = paths.forEach {

@@ -21,8 +21,10 @@ import org.testng.annotations.AfterMethod
 import org.testng.annotations.BeforeMethod
 import org.testng.annotations.Test
 import java.io.File
+import java.security.MessageDigest
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A whole client against [FakeDdiServer], from the deployment to the feedback that closes it.
@@ -93,6 +95,27 @@ class HaraClientDeploymentTest {
     }
 
     @Test
+    fun theNextDeploymentRemovesOnlyTheFilesOfTheClosedOne() {
+        val filesDuringTheSecondUpdate = AtomicReference<Set<String>>()
+        File(server.artifactsDir, "notes.txt").writeText("integrator")
+        server.deploy(
+            Deployment("1", artifact = Artifact("image.bin", "hello")),
+            Deployment("2", artifact = Artifact("app.bin", "world")))
+
+        server.startClient(updaters = listOf(updater { modules ->
+            if (modules.flatMap { it.artifacts }.any { File(it.path).readText() == "world" }) {
+                filesDuringTheSecondUpdate.set(server.artifactsDir.list()!!.toSet())
+            }
+            Updater.UpdateResult(true)
+        }))
+
+        assertEquals(server.awaitClosed("1").finished, "success", server.feedback.toString())
+        assertEquals(server.awaitClosed("2").finished, "success", server.feedback.toString())
+        val world = md5("world")
+        assertEquals(filesDuringTheSecondUpdate.get(), setOf(world, "$world.md5", "notes.txt"))
+    }
+
+    @Test
     fun aForcedUpdateRunsOnceWhileTheDeploymentComesBack() {
         assertUpdatedOnce(Deployment("1", download = "forced", update = "forced"))
     }
@@ -144,5 +167,8 @@ class HaraClientDeploymentTest {
 
     companion object {
         private const val UPDATE_POLLS = 4
+
+        private fun md5(content: String) = MessageDigest.getInstance("MD5")
+            .digest(content.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 }
