@@ -29,7 +29,8 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
  * In the artifacts directory a completed download `<md5>` and its `<md5>.md5` are removed only
  * when that `<md5>.md5` contains the md5, as the client writes it after each download: a file
  * that is only named like an artifact is kept. Release 2.0.0 didn't write `<md5>.md5`, so in its
- * layout the names are enough.
+ * layout the names are enough. An `<md5>.md5` is removed only once its `<md5>` is gone, so an
+ * artifact that can't be removed is tried again by the next cleanup.
  */
 internal object ArtifactsCleaner {
 
@@ -42,22 +43,38 @@ internal object ArtifactsCleaner {
     // Release 2.0.0 stored the artifacts in <dir>/artifacts/<actionId>/
     private val LEGACY_ACTION_DIR_NAME = Regex("[0-9]+")
 
-    fun clean(dir: File, md5sToKeep: Set<String>) {
-        deleteClientFiles(dir, md5sToKeep, checkMd5Files = true)
-        cleanLegacyLayout(File(dir, PathResolver.ROOT))
+    // delete is replaced only by the tests
+    fun clean(dir: File, md5sToKeep: Set<String>, delete: (File) -> Boolean = File::delete) {
+        deleteClientFiles(dir, md5sToKeep, checkMd5Files = true, delete)
+        cleanLegacyLayout(File(dir, PathResolver.ROOT), delete)
     }
 
-    private fun deleteClientFiles(dir: File, md5sToKeep: Set<String>, checkMd5Files: Boolean) {
-        // Every file is checked before any is removed: removing an <md5>.md5 first would make
-        // its <md5> look like a file not created by the client
-        dir.listFiles()
-            ?.filter { isClientFileToRemove(it, md5sToKeep, checkMd5Files) }
-            ?.forEach { file ->
-                LOG.info("Removing artifact file ${file.absolutePath}")
-                if (!file.delete()) {
-                    LOG.warn("Can't remove artifact file ${file.absolutePath}")
-                }
+    private fun deleteClientFiles(
+        dir: File,
+        md5sToKeep: Set<String>,
+        checkMd5Files: Boolean,
+        delete: (File) -> Boolean
+    ) {
+        // Every file is checked before any is removed, and an <md5>.md5 is removed after its
+        // <md5>: without the <md5>.md5 the <md5> would look like a file not created by the
+        // client, so an <md5> that can't be removed keeps its <md5>.md5 for the next cleanup
+        val (md5Files, otherFiles) = dir.listFiles()
+            .orEmpty()
+            .filter { isClientFileToRemove(it, md5sToKeep, checkMd5Files) }
+            .partition { it.name.endsWith(MD5_EXTENSION) }
+        val notRemoved = otherFiles.filterNot { remove(it, delete) }.map { it.name }.toSet()
+        md5Files
+            .filter { it.name.removeSuffix(MD5_EXTENSION) !in notRemoved }
+            .forEach { remove(it, delete) }
+    }
+
+    private fun remove(file: File, delete: (File) -> Boolean): Boolean {
+        LOG.info("Removing artifact file ${file.absolutePath}")
+        return delete(file).also { removed ->
+            if (!removed) {
+                LOG.warn("Can't remove artifact file ${file.absolutePath}")
             }
+        }
     }
 
     private fun isClientFileToRemove(file: File, md5sToKeep: Set<String>, checkMd5Files: Boolean): Boolean {
@@ -83,14 +100,14 @@ internal object ArtifactsCleaner {
         false
     }
 
-    private fun cleanLegacyLayout(legacyRoot: File) {
+    private fun cleanLegacyLayout(legacyRoot: File, delete: (File) -> Boolean) {
         if (!isRealDirectory(legacyRoot)) {
             return
         }
         legacyRoot.listFiles()
             ?.filter { isRealDirectory(it) && LEGACY_ACTION_DIR_NAME.matches(it.name) }
             ?.forEach { actionDir ->
-                deleteClientFiles(actionDir, emptySet(), checkMd5Files = false)
+                deleteClientFiles(actionDir, emptySet(), checkMd5Files = false, delete)
                 deleteIfEmpty(actionDir)
             }
         deleteIfEmpty(legacyRoot)

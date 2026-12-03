@@ -96,6 +96,19 @@ class ArtifactsCleanerTest {
     }
 
     @Test
+    fun keepsTheMd5FileOfAnArtifactThatCantBeRemovedUntilTheNextCleanup() {
+        downloaded(OLD)
+
+        ArtifactsCleaner.clean(dir, emptySet()) { it.name != OLD && it.delete() }
+
+        assertEquals(names(dir), setOf(OLD, "$OLD.md5"))
+
+        ArtifactsCleaner.clean(dir, emptySet())
+
+        assertEquals(names(dir), emptySet<String>())
+    }
+
+    @Test
     fun leavesFilesNotCreatedByTheClientAlone() {
         val foreign = setOf("notes.txt", OLD.dropLast(1), "$OLD.bak", "update.zip")
         foreign.forEach { File(dir, it).writeText("foreign") }
