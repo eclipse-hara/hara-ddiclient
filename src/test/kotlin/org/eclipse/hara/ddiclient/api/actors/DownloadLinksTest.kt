@@ -75,9 +75,32 @@ class DownloadLinksTest {
 
     @Test
     fun urlsThatAreNotHttpAreSkipped() {
-        val artifact = artifact(download = "ftp://server/image.bin", downloadHttp = "not a url")
+        val artifact = artifact(download = "ftp://server/image.bin", downloadHttp = "mailto:admin@hawkbit")
 
         assertEquals(DownloadLinks.urlsOf(artifact, HTTP_SERVER), emptyList<String>())
+    }
+
+    @Test
+    fun emptyLinksAreSkipped() {
+        // An empty link would resolve to the server URL itself
+        val artifact = artifact(download = "", downloadHttp = " ")
+
+        assertEquals(DownloadLinks.urlsOf(artifact, HTTP_SERVER), emptyList<String>())
+    }
+
+    @Test
+    fun aRelativeLinkIsResolvedAgainstTheServerUrl() {
+        val artifact = artifact(downloadHttp = RELATIVE_PATH)
+
+        assertEquals(DownloadLinks.urlsOf(artifact, HTTP_SERVER), listOf(HTTP_URL))
+        assertEquals(DownloadLinks.urlsOf(artifact, HTTPS_SERVER), listOf(HTTPS_URL))
+    }
+
+    @Test
+    fun aRelativeLinkAndTheSameAbsoluteUrlAreTriedOnce() {
+        val artifact = artifact(download = HTTPS_URL, downloadHttp = RELATIVE_PATH)
+
+        assertEquals(DownloadLinks.urlsOf(artifact, HTTPS_SERVER), listOf(HTTPS_URL))
     }
 
     private fun artifact(download: String? = null, downloadHttp: String? = null) = Artifact(
@@ -92,5 +115,6 @@ class DownloadLinksTest {
         private const val HTTPS_SERVER = "https://hawkbit"
         private const val HTTPS_URL = "https://hawkbit/DEFAULT/controller/v1/dev/softwaremodules/1/artifacts/image.bin"
         private const val HTTP_URL = "http://hawkbit:8080/DEFAULT/controller/v1/dev/softwaremodules/1/artifacts/image.bin"
+        private const val RELATIVE_PATH = "/DEFAULT/controller/v1/dev/softwaremodules/1/artifacts/image.bin"
     }
 }

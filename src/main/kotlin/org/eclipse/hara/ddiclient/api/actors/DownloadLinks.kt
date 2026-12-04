@@ -18,18 +18,20 @@ import org.eclipse.hara.ddi.api.model.DeploymentBaseResponse.Deployment.Chunks.A
  *
  * The server may send a `download` link (meant for HTTPS) and a `download-http` link (meant for
  * HTTP); which ones are sent and what they point at depends on the server configuration.
- * HTTPS URLs come first. Plain HTTP URLs are used only when the client itself talks to the server
- * over HTTP: a client configured for HTTPS never downgrades a download to HTTP.
+ * A relative link is resolved against the server URL, as for every other DDI request.
+ * HTTPS URLs come first. Plain HTTP URLs are chosen only when the client itself talks to the
+ * server over HTTP: for a client configured for HTTPS, no HTTP link is chosen.
  */
 internal object DownloadLinks {
 
     fun urlsOf(artifact: Artifact, serverUrl: String): List<String> {
-        val allowPlainHttp = serverUrl.toHttpUrlOrNull()?.isHttps == false
+        val server = serverUrl.toHttpUrlOrNull() ?: return emptyList()
         return listOfNotNull(artifact._links.download?.href, artifact._links.download_http?.href)
+            .filter { it.isNotBlank() }
+            .mapNotNull { server.resolve(it) }
             .distinct()
-            .mapNotNull { href -> href.toHttpUrlOrNull()?.let { href to it.isHttps } }
-            .filter { (_, isHttps) -> isHttps || allowPlainHttp }
-            .sortedByDescending { (_, isHttps) -> isHttps }
-            .map { (href, _) -> href }
+            .filter { it.isHttps || !server.isHttps }
+            .sortedByDescending { it.isHttps }
+            .map { it.toString() }
     }
 }
