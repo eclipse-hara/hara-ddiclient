@@ -45,14 +45,26 @@ class FakeDdiServer : AutoCloseable {
     )
 
     /**
-     * An artifact and its download links: link name (`download`, `download-http`) to whether the
-     * link works. A link that doesn't work points at a path the server answers with 404.
+     * An artifact and its download links: link name (`download`, `download-http`) to what the
+     * link gives.
      */
     data class Artifact(
         val filename: String,
         val content: String,
-        val links: Map<String, Boolean> = mapOf("download" to true, "download-http" to true),
+        val links: Map<String, Link> = mapOf("download" to Link.WORKING, "download-http" to Link.WORKING),
     )
+
+    /** What a download link gives. */
+    enum class Link {
+        /** The artifact. */
+        WORKING,
+        /** 404 Not Found. */
+        MISSING,
+        /** Content that doesn't match the artifact's hashes. */
+        WRONG_CONTENT,
+        /** The artifact, from a root-relative URL (no scheme or host). */
+        ROOT_RELATIVE,
+    }
 
     /** A deployment feedback, as the client sent it. */
     data class Feedback(val actionId: String, val execution: String, val finished: String, val details: List<String>)
@@ -180,6 +192,8 @@ class FakeDdiServer : AutoCloseable {
                 deployment != null -> deploymentAnswer(deployment, request)
                 path.startsWith(ARTIFACTS) -> artifact(path.removePrefix(ARTIFACTS)).also { onDownload(path) }
                 path.startsWith(MISSING) -> MockResponse().setResponseCode(404).also { onDownload(path) }
+                path.startsWith(WRONG_CONTENT) -> artifact(path.removePrefix(WRONG_CONTENT))
+                    .setBody("not the artifact").also { onDownload(path) }
                 else -> MockResponse().setResponseCode(404)
             }
         }
@@ -226,8 +240,14 @@ class FakeDdiServer : AutoCloseable {
             val artifact = deployment.artifact
             val bytes = artifact.content.toByteArray()
             val path = "${deployment.id}/${artifact.filename}"
-            val links = artifact.links.entries.joinToString(",") { (name, works) ->
-                """"$name":{"href":"$serverUrl${if (works) ARTIFACTS else MISSING}$path"}"""
+            val links = artifact.links.entries.joinToString(",") { (name, link) ->
+                val href = when (link) {
+                    Link.WORKING -> "$serverUrl$ARTIFACTS$path"
+                    Link.MISSING -> "$serverUrl$MISSING$path"
+                    Link.WRONG_CONTENT -> "$serverUrl$WRONG_CONTENT$path"
+                    Link.ROOT_RELATIVE -> "$ARTIFACTS$path"
+                }
+                """"$name":{"href":"$href"}"""
             }
             return """
                 {"id":"${deployment.id}",
@@ -265,6 +285,7 @@ class FakeDdiServer : AutoCloseable {
         private const val CONTROLLER = "/$TENANT/controller/v1/$CONTROLLER_ID"
         private const val ARTIFACTS = "/artifacts/"
         private const val MISSING = "/missing/"
+        private const val WRONG_CONTENT = "/wrong-content/"
         private const val POLLING_SLEEP = "00:00:01"
         private const val POLL_CHECK_MILLIS = 50L
 

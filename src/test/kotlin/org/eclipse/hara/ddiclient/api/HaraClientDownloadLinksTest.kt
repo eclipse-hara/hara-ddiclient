@@ -12,6 +12,7 @@ package org.eclipse.hara.ddiclient.api
 
 import org.eclipse.hara.ddiclient.api.FakeDdiServer.Artifact
 import org.eclipse.hara.ddiclient.api.FakeDdiServer.Deployment
+import org.eclipse.hara.ddiclient.api.FakeDdiServer.Link
 import org.testng.Assert.assertEquals
 import org.testng.Assert.assertTrue
 import org.testng.annotations.AfterMethod
@@ -41,16 +42,30 @@ class HaraClientDownloadLinksTest {
 
     @Test
     fun anArtifactWithOnlyTheDownloadLinkIsDownloaded() {
-        assertDownloaded(mapOf("download" to true))
+        assertDownloaded(mapOf("download" to Link.WORKING))
 
         assertEquals(server.downloadRequests, listOf("/artifacts/1/$FILE_NAME"))
     }
 
     @Test
     fun theNextLinkIsTriedWhenTheFirstOneFails() {
-        assertDownloaded(mapOf("download" to false, "download-http" to true))
+        assertDownloaded(mapOf("download" to Link.MISSING, "download-http" to Link.WORKING))
 
         assertEquals(server.downloadRequests, listOf("/missing/1/$FILE_NAME", "/artifacts/1/$FILE_NAME"))
+    }
+
+    @Test
+    fun theNextLinkIsTriedWhenTheFirstOneGivesTheWrongContent() {
+        assertDownloaded(mapOf("download" to Link.WRONG_CONTENT, "download-http" to Link.WORKING))
+
+        assertEquals(server.downloadRequests, listOf("/wrong-content/1/$FILE_NAME", "/artifacts/1/$FILE_NAME"))
+    }
+
+    @Test
+    fun aRootRelativeLinkIsResolvedAgainstTheServerUrl() {
+        assertDownloaded(mapOf("download-http" to Link.ROOT_RELATIVE))
+
+        assertEquals(server.downloadRequests, listOf("/artifacts/1/$FILE_NAME"))
     }
 
     @Test
@@ -65,7 +80,7 @@ class HaraClientDownloadLinksTest {
         assertEquals(server.downloadRequests, emptyList<String>())
     }
 
-    private fun assertDownloaded(links: Map<String, Boolean>) {
+    private fun assertDownloaded(links: Map<String, Link>) {
         val installed = CompletableFuture<String>()
         server.deploy(Deployment("1", artifact = Artifact(FILE_NAME, CONTENT, links)))
 
