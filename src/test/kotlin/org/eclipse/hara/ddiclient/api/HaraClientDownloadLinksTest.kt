@@ -1,0 +1,100 @@
+/*
+ * Copyright © 2026  Eurotech S.p.A.
+ *
+ * This program and the accompanying materials are made
+ * available under the terms of the Eclipse Public License 2.0
+ * which is available at https://www.eclipse.org/legal/epl-2.0/
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+
+package org.eclipse.hara.ddiclient.api
+
+import org.eclipse.hara.ddiclient.api.FakeDdiServer.Artifact
+import org.eclipse.hara.ddiclient.api.FakeDdiServer.Deployment
+import org.eclipse.hara.ddiclient.api.FakeDdiServer.Link
+import org.testng.Assert.assertEquals
+import org.testng.Assert.assertTrue
+import org.testng.annotations.AfterMethod
+import org.testng.annotations.BeforeMethod
+import org.testng.annotations.Test
+import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+/**
+ * A whole client against a fake DDI server, to check which artifact links the downloads use.
+ * The client makes one download attempt, so a link that isn't tried shows up as a failure.
+ */
+class HaraClientDownloadLinksTest {
+
+    private lateinit var server: FakeDdiServer
+
+    @BeforeMethod
+    fun setUp() {
+        server = FakeDdiServer()
+    }
+
+    @AfterMethod
+    fun tearDown() {
+        server.close()
+    }
+
+    @Test
+    fun anArtifactWithOnlyTheDownloadLinkIsDownloaded() {
+        assertDownloaded(mapOf("download" to Link.WORKING))
+
+        assertEquals(server.downloadRequests, listOf("/artifacts/1/$FILE_NAME"))
+    }
+
+    @Test
+    fun theNextLinkIsTriedWhenTheFirstOneFails() {
+        assertDownloaded(mapOf("download" to Link.MISSING, "download-http" to Link.WORKING))
+
+        assertEquals(server.downloadRequests, listOf("/missing/1/$FILE_NAME", "/artifacts/1/$FILE_NAME"))
+    }
+
+    @Test
+    fun theNextLinkIsTriedWhenTheFirstOneGivesTheWrongContent() {
+        assertDownloaded(mapOf("download" to Link.WRONG_CONTENT, "download-http" to Link.WORKING))
+
+        assertEquals(server.downloadRequests, listOf("/wrong-content/1/$FILE_NAME", "/artifacts/1/$FILE_NAME"))
+    }
+
+    @Test
+    fun aRootRelativeLinkIsResolvedAgainstTheServerUrl() {
+        assertDownloaded(mapOf("download-http" to Link.ROOT_RELATIVE))
+
+        assertEquals(server.downloadRequests, listOf("/artifacts/1/$FILE_NAME"))
+    }
+
+    @Test
+    fun anArtifactWithoutUsableLinksFailsTheAction() {
+        server.deploy(Deployment("1", artifact = Artifact(FILE_NAME, CONTENT, links = emptyMap())))
+
+        server.startClient()
+
+        val closed = server.awaitClosed("1")
+        assertEquals(closed.finished, "failure")
+        assertTrue(closed.details.any { "No usable download link for $FILE_NAME" in it }, closed.details.toString())
+        assertEquals(server.downloadRequests, emptyList<String>())
+    }
+
+    private fun assertDownloaded(links: Map<String, Link>) {
+        val installed = CompletableFuture<String>()
+        server.deploy(Deployment("1", artifact = Artifact(FILE_NAME, CONTENT, links)))
+
+        server.startClient(updaters = listOf(FakeDdiServer.updater { modules ->
+            installed.complete(File(modules.single().artifacts.single().path).readText())
+            Updater.UpdateResult(true)
+        }))
+
+        assertEquals(server.awaitClosed("1").finished, "success")
+        assertEquals(installed.get(1, TimeUnit.SECONDS), CONTENT)
+    }
+
+    companion object {
+        private const val FILE_NAME = "image.bin"
+        private const val CONTENT = "hello"
+    }
+}
