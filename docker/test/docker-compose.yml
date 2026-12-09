@@ -14,7 +14,7 @@ services:
   update-server:
     image: hawkbit/hawkbit-update-server:1.1.0
     volumes:
-      - ./application.properties:/app/config/application.properties:ro
+      - ./application.properties:/app/config/application.properties:ro,Z
     ports:
       - 8080:8080
     networks:
@@ -28,8 +28,8 @@ services:
     environment:
       - HAWKBIT_URL=http://update-server:8080
     volumes:
-      - ./seed.sh:/seed.sh:ro
-      - ./artifactrepo/DEFAULT:/fixtures:ro
+      - ./seed.sh:/seed.sh:ro,Z
+      - ./artifactrepo/DEFAULT:/fixtures:ro,Z
     networks:
       - hara-network
     depends_on:
