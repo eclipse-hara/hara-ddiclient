@@ -136,10 +136,11 @@ private constructor(
     }
 
     // Tries the links in order, until one gives a file with the right MD5; the attempt fails
-    // only if every link fails
+    // only if every link fails. Logs and errors name a link by its position, never by its URL:
+    // a signed link can carry credentials in its query.
     private suspend fun download(actionId: String) {
         val failures = mutableListOf<Throwable>()
-        for (url in fileToDownload.urls) {
+        for ((index, url) in fileToDownload.urls.withIndex()) {
             try {
                 val md5 = download(url, actionId)
                 if (md5 == null || md5 == fileToDownload.md5) {
@@ -150,20 +151,22 @@ private constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                LOG.warn("Failed to download file ${fileToDownload.fileName} from $url: $e")
+                LOG.warn("Failed to download file ${fileToDownload.fileName} from ${linkName(index)}: $e")
                 failures += e
             }
         }
         throw when (failures.size) {
             1 -> failures.single()
             else -> IOException(
-                failures.zip(fileToDownload.urls).joinToString("; ", "All download links failed: ") { (e, url) ->
-                    "$url: ${e.javaClass.simpleName}: ${e.message}"
+                failures.withIndex().joinToString("; ", "All download links failed: ") { (index, e) ->
+                    "${linkName(index)}: ${e.javaClass.simpleName}: ${e.message}"
                 },
                 failures.last()
             ).apply { failures.dropLast(1).forEach(::addSuppressed) }
         }
     }
+
+    private fun linkName(index: Int) = "link ${index + 1} of ${fileToDownload.urls.size}"
 
     // Returns the MD5 of the downloaded file, or null if the download was cancelled
     private suspend fun download(url: String, actionId: String): String? {

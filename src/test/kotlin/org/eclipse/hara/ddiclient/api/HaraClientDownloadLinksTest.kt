@@ -82,6 +82,25 @@ class HaraClientDownloadLinksTest {
     }
 
     @Test
+    fun failedLinksAreNamedByPositionNotByUrl() {
+        server.deploy(Deployment("1", artifact = Artifact(FILE_NAME, CONTENT,
+            mapOf("download" to Link.MISSING, "download-http" to Link.WRONG_CONTENT))))
+
+        // A second attempt, so that the client reports why the first one failed
+        server.startClient(downloadBehavior = object : DownloadBehavior {
+            override fun onAttempt(attempt: Int, artifactId: String, previousError: Throwable?) =
+                if (attempt <= 2) DownloadBehavior.Try.After(0) else DownloadBehavior.Try.Stop
+        })
+
+        assertEquals(server.awaitClosed("1").finished, "failure")
+        val details = server.feedback.flatMap { it.details }
+        assertTrue(details.any { "link 1 of 2" in it && "link 2 of 2" in it }, details.toString())
+        assertTrue(details.none { "/1/$FILE_NAME" in it }, details.toString())
+        val links = listOf("/missing/1/$FILE_NAME", "/wrong-content/1/$FILE_NAME")
+        assertEquals(server.downloadRequests, links + links)
+    }
+
+    @Test
     fun anInvalidCachedArtifactWithoutUsableLinksFailsWithoutRetry() {
         File(server.artifactsDir, CONTENT_MD5).writeText("stale")
         server.deploy(Deployment("1", artifact = Artifact(FILE_NAME, CONTENT, links = emptyMap())))
