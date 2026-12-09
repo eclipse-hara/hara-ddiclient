@@ -51,10 +51,7 @@ private constructor(
                 if (fileToDownload.destination.exists()) {
                     channel.send(Message.FileDownloaded)
                 } else if (fileToDownload.urls.isEmpty()) {
-                    // Retrying can't help: the links come from the deployment
-                    val errors = listOf("No usable download link for ${fileToDownload.fileName}")
-                    parent!!.send(Message.Error(channel, fileToDownload.md5, errors))
-                    notificationManager.send(MessageListener.Message.Event.Error(errors))
+                    failWithoutUsableLink()
                 } else {
                     notificationManager.send(MessageListener.Message.Event.StartDownloadFile(fileToDownload.fileName))
                     tryDownload(state)
@@ -93,7 +90,20 @@ private constructor(
         }
     }
 
+    // Retrying can't help: the links come from the deployment
+    private suspend fun failWithoutUsableLink() {
+        val errors = listOf("No usable download link for ${fileToDownload.fileName}")
+        parent!!.send(Message.Error(channel, fileToDownload.md5, errors))
+        notificationManager.send(MessageListener.Message.Event.Error(errors))
+    }
+
     private suspend fun tryDownload(state: State, error:Throwable? = null) {
+
+        // Also after a cached file failed its MD5 check
+        if (fileToDownload.urls.isEmpty()) {
+            failWithoutUsableLink()
+            return
+        }
 
         when(val tryDownload = downloadBehavior.onAttempt(state.currentAttempt, "${state.actionId}-${fileToDownload.md5}", error)){
 

@@ -20,6 +20,7 @@ import org.testng.annotations.BeforeMethod
 import org.testng.annotations.Test
 import java.io.File
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 /**
@@ -80,6 +81,36 @@ class HaraClientDownloadLinksTest {
         assertEquals(server.downloadRequests, emptyList<String>())
     }
 
+    @Test
+    fun anInvalidCachedArtifactWithoutUsableLinksFailsWithoutRetry() {
+        File(server.artifactsDir, CONTENT_MD5).writeText("stale")
+        server.deploy(Deployment("1", artifact = Artifact(FILE_NAME, CONTENT, links = emptyMap())))
+        val attempts = CopyOnWriteArrayList<Pair<Int, String?>>()
+
+        server.startClient(downloadBehavior = object : DownloadBehavior {
+            override fun onAttempt(attempt: Int, artifactId: String, previousError: Throwable?): DownloadBehavior.Try {
+                attempts += attempt to previousError?.javaClass?.simpleName
+                return if (attempts.size == 1) DownloadBehavior.Try.After(0) else DownloadBehavior.Try.Stop
+            }
+        })
+
+        val closed = server.awaitClosed("1")
+        assertEquals(closed.finished, "failure", closed.details.toString())
+        assertEquals(server.downloadRequests, emptyList<String>())
+        val evidence = "Download policy calls: $attempts; closing feedback: ${closed.details}"
+        assertTrue(attempts.isEmpty(), "Expected no retries. $evidence")
+        assertTrue(closed.details.any { "No usable download link for $FILE_NAME" in it }, evidence)
+    }
+
+    @Test
+    fun aValidCachedArtifactIsReusedWithoutUsableLinks() {
+        File(server.artifactsDir, CONTENT_MD5).writeText(CONTENT)
+
+        assertDownloaded(emptyMap())
+
+        assertEquals(server.downloadRequests, emptyList<String>())
+    }
+
     private fun assertDownloaded(links: Map<String, Link>) {
         val installed = CompletableFuture<String>()
         server.deploy(Deployment("1", artifact = Artifact(FILE_NAME, CONTENT, links)))
@@ -96,5 +127,6 @@ class HaraClientDownloadLinksTest {
     companion object {
         private const val FILE_NAME = "image.bin"
         private const val CONTENT = "hello"
+        private const val CONTENT_MD5 = "5d41402abc4b2a76b9719d911017c592"
     }
 }
