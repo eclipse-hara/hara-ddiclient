@@ -15,6 +15,7 @@ import org.eclipse.hara.ddi.api.DdiClient
 import org.eclipse.hara.ddi.api.model.DeploymentFeedbackRequest
 import org.eclipse.hara.ddiclient.api.MessageListener
 import org.eclipse.hara.ddiclient.api.inputstream.FilterInputStreamWithProgress
+import retrofit2.HttpException
 import java.io.File
 import java.io.IOException
 import java.text.NumberFormat
@@ -122,7 +123,8 @@ private constructor(
                         channel.send(Message.FileDownloaded)
                     }.onFailure {t ->
                         channel.send(Message.RetryDownload("exception: ${t.javaClass.simpleName}. message: ${t.message}", t))
-                        LOG.warn("Failed to download file ${fileToDownload.fileName}", t)
+                        // The message only: download() leaves out the errors' own messages and causes
+                        LOG.warn("Failed to download file ${fileToDownload.fileName}: ${t.message}")
                     }
                 }
             }
@@ -136,8 +138,9 @@ private constructor(
     }
 
     // Tries the links in order, until one gives a file with the right MD5; the attempt fails
-    // only if every link fails. Logs and errors name a link by its position, never by its URL:
-    // a signed link can carry credentials in its query.
+    // only if every link fails. Logs and errors name a link by its position, never by its URL,
+    // and give only the type of its error and its HTTP status, never the error's message or
+    // cause, which can hold the URL: a signed link can carry credentials in its query.
     private suspend fun download(actionId: String) {
         val failures = mutableListOf<Throwable>()
         for ((index, url) in fileToDownload.urls.withIndex()) {
@@ -147,26 +150,29 @@ private constructor(
                     return
                 }
                 fileToDownload.tempFile.delete()
-                throw IOException("Downloaded file (${fileToDownload.fileName}) has wrong md5 sum ($md5)")
+                throw WrongMd5Exception("wrong md5 sum ($md5)")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                LOG.warn("Failed to download file ${fileToDownload.fileName} from ${linkName(index)}: $e")
+                LOG.warn("Failed to download file ${fileToDownload.fileName} from ${linkName(index)}: ${describe(e)}")
                 failures += e
             }
         }
-        throw when (failures.size) {
-            1 -> failures.single()
-            else -> IOException(
-                failures.withIndex().joinToString("; ", "All download links failed: ") { (index, e) ->
-                    "${linkName(index)}: ${e.javaClass.simpleName}: ${e.message}"
-                },
-                failures.last()
-            ).apply { failures.dropLast(1).forEach(::addSuppressed) }
-        }
+        throw IOException(failures.withIndex().joinToString("; ", "Download failed: ") { (index, e) ->
+            "${linkName(index)}: ${describe(e)}"
+        })
     }
 
     private fun linkName(index: Int) = "link ${index + 1} of ${fileToDownload.urls.size}"
+
+    private fun describe(e: Throwable): String = when (e) {
+        // Written above, holds no URL
+        is WrongMd5Exception -> e.message!!
+        is HttpException -> "${e.javaClass.simpleName} (HTTP ${e.code()})"
+        else -> e.javaClass.simpleName
+    }
+
+    private class WrongMd5Exception(message: String) : IOException(message)
 
     // Returns the MD5 of the downloaded file, or null if the download was cancelled
     private suspend fun download(url: String, actionId: String): String? {
