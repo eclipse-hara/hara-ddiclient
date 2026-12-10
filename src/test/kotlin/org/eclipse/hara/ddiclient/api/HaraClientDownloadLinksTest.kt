@@ -82,19 +82,29 @@ class HaraClientDownloadLinksTest {
     }
 
     @Test
+    fun aFailedLinkIsReportedWithoutItsErrorMessage() {
+        server.deploy(Deployment("1", artifact = Artifact(FILE_NAME, CONTENT, mapOf("download" to Link.MISSING))))
+
+        server.startClient(downloadBehavior = twoAttempts())
+
+        assertEquals(server.awaitClosed("1").finished, "failure")
+        val details = server.feedback.flatMap { it.details }
+        assertTrue(details.any { "link 1 of 1: HttpException (HTTP 404)" in it }, details.toString())
+        assertTrue(details.none { "/1/$FILE_NAME" in it }, details.toString())
+        assertEquals(server.downloadRequests, List(2) { "/missing/1/$FILE_NAME" })
+    }
+
+    @Test
     fun failedLinksAreNamedByPositionNotByUrl() {
         server.deploy(Deployment("1", artifact = Artifact(FILE_NAME, CONTENT,
             mapOf("download" to Link.MISSING, "download-http" to Link.WRONG_CONTENT))))
 
-        // A second attempt, so that the client reports why the first one failed
-        server.startClient(downloadBehavior = object : DownloadBehavior {
-            override fun onAttempt(attempt: Int, artifactId: String, previousError: Throwable?) =
-                if (attempt <= 2) DownloadBehavior.Try.After(0) else DownloadBehavior.Try.Stop
-        })
+        server.startClient(downloadBehavior = twoAttempts())
 
         assertEquals(server.awaitClosed("1").finished, "failure")
         val details = server.feedback.flatMap { it.details }
-        assertTrue(details.any { "link 1 of 2" in it && "link 2 of 2" in it }, details.toString())
+        assertTrue(details.any { "link 1 of 2: HttpException (HTTP 404)" in it && "link 2 of 2" in it },
+            details.toString())
         assertTrue(details.none { "/1/$FILE_NAME" in it }, details.toString())
         val links = listOf("/missing/1/$FILE_NAME", "/wrong-content/1/$FILE_NAME")
         assertEquals(server.downloadRequests, links + links)
@@ -128,6 +138,12 @@ class HaraClientDownloadLinksTest {
         assertDownloaded(emptyMap())
 
         assertEquals(server.downloadRequests, emptyList<String>())
+    }
+
+    // A second attempt, so that the client reports in a feedback why the first one failed
+    private fun twoAttempts() = object : DownloadBehavior {
+        override fun onAttempt(attempt: Int, artifactId: String, previousError: Throwable?) =
+            if (attempt <= 2) DownloadBehavior.Try.After(0) else DownloadBehavior.Try.Stop
     }
 
     private fun assertDownloaded(links: Map<String, Link>) {

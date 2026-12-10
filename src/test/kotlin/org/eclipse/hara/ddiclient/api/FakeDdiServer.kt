@@ -58,7 +58,7 @@ class FakeDdiServer : AutoCloseable {
     enum class Link {
         /** The artifact. */
         WORKING,
-        /** 404 Not Found. */
+        /** 404 Not Found, with the link's path in the reason phrase, like an error message that holds a URL. */
         MISSING,
         /** Content that doesn't match the artifact's hashes. */
         WRONG_CONTENT,
@@ -191,7 +191,7 @@ class FakeDdiServer : AutoCloseable {
                 path.startsWith("$CONTROLLER/deploymentBase/") && path.endsWith("/feedback") -> onFeedback(path, request)
                 deployment != null -> deploymentAnswer(deployment, request)
                 path.startsWith(ARTIFACTS) -> artifact(path.removePrefix(ARTIFACTS)).also { onDownload(path) }
-                path.startsWith(MISSING) -> MockResponse().setResponseCode(404).also { onDownload(path) }
+                path.startsWith(MISSING) -> MockResponse().setStatus("HTTP/1.1 404 Not Found $path").also { onDownload(path) }
                 path.startsWith(WRONG_CONTENT) -> artifact(path.removePrefix(WRONG_CONTENT))
                     .setBody("not the artifact").also { onDownload(path) }
                 else -> MockResponse().setResponseCode(404)
