@@ -84,7 +84,7 @@ private constructor(
             is Message.RetryDownload -> {
                 val newState = state.copy(currentAttempt = state.nextAttempt(), errors = state.errors + msg.message)
                 become(downloading(newState))
-                tryDownload(newState, msg.cause)
+                tryDownload(newState, msg.cause, msg.message)
             }
 
             else -> handleMsgDefault(msg)
@@ -98,7 +98,8 @@ private constructor(
         notificationManager.send(MessageListener.Message.Event.Error(errors))
     }
 
-    private suspend fun tryDownload(state: State, error:Throwable? = null) {
+    // error goes to the download behavior; reason, which holds no URL, to the feedback and listeners
+    private suspend fun tryDownload(state: State, error:Throwable? = null, reason: String? = null) {
 
         // Also after a cached file failed its MD5 check
         if (fileToDownload.urls.isEmpty()) {
@@ -113,7 +114,7 @@ private constructor(
             is DownloadBehavior.Try.After -> {
                 downloadJob = downloadScope.launch {
                     if(error != null){
-                        val errorMessage = "Retry download of ${fileToDownload.fileName} due to: $error. The download will start in ${tryDownload.seconds.toDuration(DurationUnit.SECONDS)}."
+                        val errorMessage = "Retry download of ${fileToDownload.fileName} due to: $reason. The download will start in ${tryDownload.seconds.toDuration(DurationUnit.SECONDS)}."
                         parent!!.send(Message.Info(channel, fileToDownload.md5, errorMessage))
                         notificationManager.send(MessageListener.Message.Event.Error(listOf(errorMessage)))
                     }
@@ -122,9 +123,11 @@ private constructor(
                         download(state.actionId)
                         channel.send(Message.FileDownloaded)
                     }.onFailure {t ->
-                        channel.send(Message.RetryDownload("exception: ${t.javaClass.simpleName}. message: ${t.message}", t))
-                        // The message only: download() leaves out the errors' own messages and causes
-                        LOG.warn("Failed to download file ${fileToDownload.fileName}: ${t.message}")
+                        // The summary only: an error's own message or cause can hold a link's URL
+                        val reason = (t as? DownloadFailedException)?.message ?: t.javaClass.simpleName
+                        val previousError = (t as? DownloadFailedException)?.let { it.original ?: it } ?: t
+                        channel.send(Message.RetryDownload(reason, previousError))
+                        LOG.warn("Failed to download file ${fileToDownload.fileName}: $reason")
                     }
                 }
             }
@@ -158,9 +161,11 @@ private constructor(
                 failures += e
             }
         }
-        throw IOException(failures.withIndex().joinToString("; ", "Download failed: ") { (index, e) ->
-            "${linkName(index)}: ${describe(e)}"
-        })
+        throw DownloadFailedException(
+            failures.withIndex().joinToString("; ", "Download failed: ") { (index, e) ->
+                "${linkName(index)}: ${describe(e)}"
+            },
+            failures.singleOrNull())
     }
 
     private fun linkName(index: Int) = "link ${index + 1} of ${fileToDownload.urls.size}"
@@ -173,6 +178,11 @@ private constructor(
     }
 
     private class WrongMd5Exception(message: String) : IOException(message)
+
+    // The download behavior gets a single link's own error, as before links were tried in turn,
+    // and this summary when there are several links. The original is no cause: a logged stack
+    // trace would show its message.
+    private class DownloadFailedException(summary: String, val original: Throwable?) : IOException(summary)
 
     // Returns the MD5 of the downloaded file, or null if the download was cancelled
     private suspend fun download(url: String, actionId: String): String? {
