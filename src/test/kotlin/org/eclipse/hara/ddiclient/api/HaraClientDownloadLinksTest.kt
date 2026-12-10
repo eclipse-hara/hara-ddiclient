@@ -18,6 +18,7 @@ import org.testng.Assert.assertTrue
 import org.testng.annotations.AfterMethod
 import org.testng.annotations.BeforeMethod
 import org.testng.annotations.Test
+import retrofit2.HttpException
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -92,6 +93,28 @@ class HaraClientDownloadLinksTest {
         assertTrue(details.any { "link 1 of 1: HttpException (HTTP 404)" in it }, details.toString())
         assertTrue(details.none { "/1/$FILE_NAME" in it }, details.toString())
         assertEquals(server.downloadRequests, List(2) { "/missing/1/$FILE_NAME" })
+    }
+
+    @Test
+    fun aSingleLinkGivesTheDownloadBehaviorItsOwnError() {
+        server.deploy(Deployment("1", artifact = Artifact(FILE_NAME, CONTENT, mapOf("download" to Link.MISSING))))
+        val previousErrors = CopyOnWriteArrayList<Throwable?>()
+
+        // Like a policy that gives up on a missing artifact
+        server.startClient(downloadBehavior = object : DownloadBehavior {
+            override fun onAttempt(attempt: Int, artifactId: String, previousError: Throwable?): DownloadBehavior.Try {
+                previousErrors += previousError
+                return when {
+                    attempt > 3 -> DownloadBehavior.Try.Stop
+                    (previousError as? HttpException)?.code() == 404 -> DownloadBehavior.Try.Stop
+                    else -> DownloadBehavior.Try.After(0)
+                }
+            }
+        })
+
+        assertEquals(server.awaitClosed("1").finished, "failure")
+        assertEquals(server.downloadRequests, listOf("/missing/1/$FILE_NAME"))
+        assertEquals(previousErrors.map { it?.javaClass }, listOf(null, HttpException::class.java))
     }
 
     @Test
