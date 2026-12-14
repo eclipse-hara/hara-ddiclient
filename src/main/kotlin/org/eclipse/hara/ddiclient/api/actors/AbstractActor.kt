@@ -60,7 +60,7 @@ abstract class AbstractActor protected constructor(private val actorScope: Actor
 
     private fun unhandled(msg: Any) {
         if (LOG.isWarnEnabled) {
-            LOG.warn("received unexpected message $msg in ${coroutineContext[CoroutineName]} actor")
+            LOG.warn("received unexpected message ${msg.javaClass.simpleName} in ${coroutineContext[CoroutineName]} actor")
         }
     }
 
