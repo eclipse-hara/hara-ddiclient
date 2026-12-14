@@ -35,7 +35,7 @@ class DdiClientDefaultImpl private constructor(private val ddiRestApi: DdiRestAp
     override suspend fun getSoftwareModulesArtifacts(softwareModuleId: String): List<ArtifactResponse> {
         LOG.debug("getSoftwareModulesArtifacts({})", softwareModuleId)
         val artifact = ddiRestApi.getSoftwareModulesArtifacts(tenant, controllerId, softwareModuleId)
-        LOG.debug("{}", artifact)
+        LOG.debug("{} artifacts", artifact.size)
         return artifact
     }
 
@@ -50,7 +50,7 @@ class DdiClientDefaultImpl private constructor(private val ddiRestApi: DdiRestAp
     override suspend fun getControllerActions(): ControllerBaseResponse {
         LOG.debug("getControllerActions()")
         val response = ddiRestApi.getControllerActions(tenant, controllerId)
-        LOG.debug("{}", response)
+        LOG.debug("HTTP {}", response.code())
         return handleResponse(response)
     }
 
@@ -59,21 +59,21 @@ class DdiClientDefaultImpl private constructor(private val ddiRestApi: DdiRestAp
                                                    onNothingChange: suspend () -> Unit) {
         LOG.debug("onDeploymentActionDetailsChange({})", etag)
         val response = ddiRestApi.getControllerActions(tenant, controllerId, etag)
-        LOG.debug("{}", response)
+        LOG.debug("HTTP {}", response.code())
         handleOnChangeResponse(response, etag, "BaseResource", onChange, onNothingChange)
     }
 
     override suspend fun getDeploymentActionDetails(actionId: String, historyCount: Int): DeploymentBaseResponse {
         LOG.debug("getDeploymentActionDetails($actionId, $historyCount)")
         val response = ddiRestApi.getDeploymentActionDetails(tenant, controllerId, actionId, null, historyCount)
-        LOG.debug("{}", response)
+        LOG.debug("HTTP {}", response.code())
         return handleResponse(response)
     }
 
     override suspend fun onDeploymentActionDetailsChange(actionId: String, historyCount: Int, etag: String, onChange: OnResourceChange<DeploymentBaseResponse>) {
         LOG.debug("onDeploymentActionDetailsChange($actionId, $historyCount, $etag)")
         val response = ddiRestApi.getDeploymentActionDetails(tenant, controllerId, actionId, null, historyCount, etag)
-        LOG.debug("{}", response)
+        LOG.debug("HTTP {}", response.code())
         handleOnChangeResponse(response, etag, "Deployment", onChange)
     }
 
@@ -95,7 +95,7 @@ class DdiClientDefaultImpl private constructor(private val ddiRestApi: DdiRestAp
     }
 
     override suspend fun downloadArtifact(url: String): InputStream {
-        LOG.debug("downloadArtifact({})", url)
+        LOG.debug("Starting artifact download")
         return ddiRestApi.downloadArtifact(url).byteStream()
     }
 
