@@ -13,6 +13,7 @@ package org.eclipse.hara.ddiclient.api
 import org.eclipse.hara.ddi.api.model.DeploymentBaseResponse.Deployment.Chunks
 import org.testng.Assert.assertEquals
 import org.testng.Assert.assertFalse
+import org.testng.Assert.assertSame
 import org.testng.Assert.assertThrows
 import org.testng.Assert.assertTrue
 import org.testng.Assert.expectThrows
@@ -44,6 +45,31 @@ class UpdaterRegistryTest {
         val ordered = UpdaterRegistry(lateUpdater, appUpdater, osUpdater).allUpdatersWithSwModulesOrderedForPriority(chunks)
 
         assertEquals(ordered.map { it.updater }, listOf(appUpdater, osUpdater, lateUpdater))
+    }
+
+    @Test
+    fun updatersThatCompareEqualAreAllKeptInRegistrationOrder() {
+        val first = EqualUpdater()
+        val second = EqualUpdater()
+
+        val ordered = UpdaterRegistry(first, second).allUpdatersWithSwModulesOrderedForPriority(chunks).map { it.updater }
+
+        assertEquals(ordered.size, 2)
+        assertSame(ordered[0], first)
+        assertSame(ordered[1], second)
+    }
+
+    @Test
+    fun theSetSignatureIsKeptForCallersCompiledAgainstAnEarlierVersion() {
+        val setSignature = UpdaterRegistry::class.java.methods.single {
+            it.name == "allUpdatersWithSwModulesOrderedForPriority" && it.returnType == Set::class.java
+        }
+        val appUpdater = TypeUpdater("application", priority = 2)
+        val osUpdater = TypeUpdater("os", priority = 1)
+
+        val ordered = setSignature.invoke(UpdaterRegistry(appUpdater, osUpdater), chunks) as Set<*>
+
+        assertEquals(ordered.map { (it as UpdaterRegistry.UpdaterWithSwModule).updater }, listOf(osUpdater, appUpdater))
     }
 
     @Test
@@ -134,6 +160,17 @@ class UpdaterRegistryTest {
 
         override fun apply(modules: Set<Updater.SwModuleWithPath>, messenger: Updater.Messenger): Updater.UpdateResult =
             throw error
+    }
+
+    // All instances compare equal, as data class updaters with the same properties do
+    private class EqualUpdater : Updater {
+
+        override fun apply(modules: Set<Updater.SwModuleWithPath>, messenger: Updater.Messenger) =
+            Updater.UpdateResult(true)
+
+        override fun equals(other: Any?) = other is EqualUpdater
+
+        override fun hashCode() = 0
     }
 
     private class TypeUpdater(

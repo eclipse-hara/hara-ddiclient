@@ -191,7 +191,7 @@ private constructor(scope: ActorScope) : AbstractActor(scope) {
     }
 
     private suspend fun update(
-        updaters: Set<UpdaterRegistry.UpdaterWithSwModule>,
+        updaters: List<UpdaterRegistry.UpdaterWithSwModule>,
         message: DeploymentInfo,
         details: MutableList<String>
     ):
