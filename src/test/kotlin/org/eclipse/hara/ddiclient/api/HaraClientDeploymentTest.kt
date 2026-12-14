@@ -74,6 +74,17 @@ class HaraClientDeploymentTest {
     }
 
     @Test
+    fun updatersThatCompareEqualAreAllAppliedInRegistrationOrder() {
+        val applied = Collections.synchronizedList(mutableListOf<String>())
+        server.deploy(Deployment("1"))
+
+        server.startClient(updaters = listOf(EqualUpdater { applied += "first" }, EqualUpdater { applied += "second" }))
+
+        assertEquals(server.awaitClosed("1").finished, "success", server.feedback.toString())
+        assertEquals(applied, listOf("first", "second"))
+    }
+
+    @Test
     fun aSoftDeploymentIsInstalledWhenThePermitsAreGranted() {
         server.deploy(Deployment("1", download = "attempt", update = "attempt"))
 
@@ -179,6 +190,19 @@ class HaraClientDeploymentTest {
         assertEquals(applied.get(), runs.get(), feedback)
         assertEquals(updatePermits.get(), runs.get(), feedback)
         assertEquals(server.feedback.count { it.execution == "closed" }, runs.get(), feedback)
+    }
+
+    // All instances compare equal, as data class updaters with the same properties do
+    private class EqualUpdater(private val onApply: () -> Unit) : Updater {
+
+        override fun apply(modules: Set<Updater.SwModuleWithPath>, messenger: Updater.Messenger): Updater.UpdateResult {
+            onApply()
+            return Updater.UpdateResult(true)
+        }
+
+        override fun equals(other: Any?) = other is EqualUpdater
+
+        override fun hashCode() = 0
     }
 
     companion object {

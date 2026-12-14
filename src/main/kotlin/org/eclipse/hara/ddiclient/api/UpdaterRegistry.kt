@@ -23,7 +23,11 @@ class UpdaterRegistry(private vararg val updaters: Updater) {
                     .swModules.flatMap { it.hashes } }.toSet()
     }
 
-    fun allUpdatersWithSwModulesOrderedForPriority(chunks: Set<DeploymentBaseResponse.Deployment.Chunks>): Set<UpdaterWithSwModule> {
+    /**
+     * The updaters with the software modules each one applies, in ascending order of priority;
+     * those with the same priority keep the order they were registered in.
+     */
+    fun allUpdatersWithSwModulesOrderedForPriority(chunks: Set<DeploymentBaseResponse.Deployment.Chunks>): List<UpdaterWithSwModule> {
 
         val swModules = chunks.map { convert(it) }.toSet()
 
@@ -38,8 +42,21 @@ class UpdaterRegistry(private vararg val updaters: Updater) {
                     }
                 }!!
             }.toSet())
-        }.sortedBy { it.priority }.toCollection(LinkedHashSet()) // stable: equal priorities keep the registration order
+        }.sortedBy { it.priority } // stable: equal priorities keep the registration order
     }
+
+    /**
+     * Keeps the binary signature this method had when it returned a [Set], for code compiled
+     * against an earlier version. A set merges updaters that compare equal and select the same
+     * modules with the same priority: use the version that returns a [List].
+     */
+    @Deprecated(
+        "Returns a Set, which merges updaters that compare equal. Use the version that returns a List.",
+        level = DeprecationLevel.HIDDEN
+    )
+    @JvmName("allUpdatersWithSwModulesOrderedForPriority")
+    fun allUpdatersWithSwModulesOrderedForPriorityAsSet(chunks: Set<DeploymentBaseResponse.Deployment.Chunks>): Set<UpdaterWithSwModule> =
+        allUpdatersWithSwModulesOrderedForPriority(chunks).toCollection(LinkedHashSet())
 
     // An updater that fails to answer is treated as not cancellable
     fun currentUpdateIsCancellable(): Boolean {
