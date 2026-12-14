@@ -154,7 +154,7 @@ private constructor(scope: ActorScope) : AbstractActor(scope) {
         notificationManager.send(MessageListener.Message.State.Updating)
         val details = mutableListOf("Details:")
         val updaters = try {
-            registry.allUpdatersWithSwModulesOrderedForPriority(msg.info.deployment.chunks)
+            registry.allUpdatersWithSwModulesInApplyOrder(msg.info.deployment.chunks)
         } catch (e: UpdaterException) {
             details.add(e.message!!)
             updateFailed(msg.info.id, Progress(0, 0), details)

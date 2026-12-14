@@ -42,7 +42,8 @@ class UpdaterRegistryTest {
         val osUpdater = TypeUpdater("os", priority = 0)
         val lateUpdater = TypeUpdater("os", priority = 1)
 
-        val ordered = UpdaterRegistry(lateUpdater, appUpdater, osUpdater).allUpdatersWithSwModulesOrderedForPriority(chunks)
+        val ordered: Set<UpdaterRegistry.UpdaterWithSwModule> =
+            UpdaterRegistry(lateUpdater, appUpdater, osUpdater).allUpdatersWithSwModulesOrderedForPriority(chunks)
 
         assertEquals(ordered.map { it.updater }, listOf(appUpdater, osUpdater, lateUpdater))
     }
@@ -52,24 +53,11 @@ class UpdaterRegistryTest {
         val first = EqualUpdater()
         val second = EqualUpdater()
 
-        val ordered = UpdaterRegistry(first, second).allUpdatersWithSwModulesOrderedForPriority(chunks).map { it.updater }
+        val ordered = UpdaterRegistry(first, second).allUpdatersWithSwModulesInApplyOrder(chunks).map { it.updater }
 
         assertEquals(ordered.size, 2)
         assertSame(ordered[0], first)
         assertSame(ordered[1], second)
-    }
-
-    @Test
-    fun theSetSignatureIsKeptForCallersCompiledAgainstAnEarlierVersion() {
-        val setSignature = UpdaterRegistry::class.java.methods.single {
-            it.name == "allUpdatersWithSwModulesOrderedForPriority" && it.returnType == Set::class.java
-        }
-        val appUpdater = TypeUpdater("application", priority = 2)
-        val osUpdater = TypeUpdater("os", priority = 1)
-
-        val ordered = setSignature.invoke(UpdaterRegistry(appUpdater, osUpdater), chunks) as Set<*>
-
-        assertEquals(ordered.map { (it as UpdaterRegistry.UpdaterWithSwModule).updater }, listOf(osUpdater, appUpdater))
     }
 
     @Test
