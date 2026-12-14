@@ -58,6 +58,22 @@ class HaraClientDeploymentTest {
     }
 
     @Test
+    fun updatersThatKeepTheDefaultPriorityAreAllAppliedInRegistrationOrder() {
+        val applied = Collections.synchronizedList(mutableListOf<String>())
+        server.deploy(Deployment("1", artifact = Artifact("image.bin", "hello")))
+
+        server.startClient(updaters = listOf("first", "second").map { name ->
+            updater { modules ->
+                applied += "$name: " + modules.flatMap { it.artifacts }.joinToString { File(it.path).readText() }
+                Updater.UpdateResult(true)
+            }
+        })
+
+        assertEquals(server.awaitClosed("1").finished, "success", server.feedback.toString())
+        assertEquals(applied, listOf("first: hello", "second: hello"))
+    }
+
+    @Test
     fun aSoftDeploymentIsInstalledWhenThePermitsAreGranted() {
         server.deploy(Deployment("1", download = "attempt", update = "attempt"))
 
