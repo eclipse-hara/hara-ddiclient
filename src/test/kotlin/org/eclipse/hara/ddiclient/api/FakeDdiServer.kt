@@ -31,7 +31,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * Like hawkBit, it offers the deployments given to [deploy] one at a time, in order: the next one
  * once the client has closed the current one. Each deployment has one software module with one
  * artifact, served with its SHA-1, MD5 and SHA-256 hashes and, unless the artifact says otherwise,
- * both download links. The server records every deployment feedback the client sends.
+ * both download links. The server records every deployment feedback the client sends, and
+ * answers it with [feedbackStatus].
  *
  * [startClient] starts a client against it; [close] stops those clients and the server.
  */
@@ -92,6 +93,14 @@ class FakeDdiServer : AutoCloseable {
      */
     @Volatile
     var deploymentsUnchanged = false
+
+    /**
+     * The HTTP status the server answers each deployment feedback with; 200 OK by default. A
+     * closing feedback ends the action whatever the answer, like hawkBit after it took the
+     * feedback or found the action gone: the action is no longer offered.
+     */
+    @Volatile
+    var feedbackStatus: (Feedback) -> Int = { HttpURLConnection.HTTP_OK }
 
     /** Every deployment feedback received so far, in order. */
     val feedback: List<Feedback>
@@ -212,7 +221,7 @@ class FakeDdiServer : AutoCloseable {
                 synchronized(queue) { queue.removeAll { it.id == actionId } }
                 closedAction(actionId).complete(feedback)
             }
-            return MockResponse()
+            return MockResponse().setResponseCode(feedbackStatus(feedback))
         }
 
         private fun onDownload(path: String) {

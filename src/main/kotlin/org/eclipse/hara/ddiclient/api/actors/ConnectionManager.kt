@@ -48,26 +48,24 @@ private constructor(scope: ActorScope) : AbstractActor(scope) {
     init{
         scope.launch{
 
-            val isSuccessful: (Response<Unit>) -> Boolean = { response ->
-                when(response.code()){
-                    in 500 .. 599, 409, 429 -> false
-                    else -> true
-                }
-            }
-
             for(msg in feedbackChannel){
                 var attempt = 0
-                var success : Boolean
+                var outcome : FeedbackOutcome
+                var httpCode : Int?
                 do{
-                    success = sendFeedback(msg.decorateMessage(attempt))
-                        .map(isSuccessful)
-                        .getOrDefault(false)
-                    val retry = ++attempt < 168 && !success
+                    httpCode = sendFeedback(msg.decorateMessage(attempt)).getOrNull()?.code()
+                    outcome = httpCode?.let { feedbackOutcome(it) } ?: FeedbackOutcome.RETRY
+                    val retry = ++attempt < 168 && outcome == FeedbackOutcome.RETRY
 
                     if(retry){
                         delay(2.0.pow(attempt).toLong().coerceIn(60_000, 3_600_000))
                     }
                 } while(retry)
+                if (outcome == FeedbackOutcome.REFUSED) {
+                    LOG.error("The server refused the feedback for action {} with HTTP {}, not sending it again",
+                        msg.actionId, httpCode)
+                }
+                val success = outcome == FeedbackOutcome.DELIVERED
                 if(msg.closeAction){
                     channel.send(In.Ping)
                 }
@@ -86,6 +84,12 @@ private constructor(scope: ActorScope) : AbstractActor(scope) {
             is In.CancelFeedback -> client.postCancelActionFeedback(msg.feedback.id, msg.feedback)
         }
     }
+
+    private val Feedback.actionId: String
+        get() = when (this) {
+            is In.DeploymentFeedback -> feedback.id
+            is In.CancelFeedback -> feedback.id
+        }
 
     private fun Feedback.decorateMessage(attempt:Int):Feedback{
         val detailsDecorator: (List<String>, String) -> List<String> = { list, time ->
@@ -274,6 +278,18 @@ private constructor(scope: ActorScope) : AbstractActor(scope) {
 
     companion object {
         fun of(scope: ActorScope) = ConnectionManager(scope)
+
+        internal enum class FeedbackOutcome { DELIVERED, RETRY, REFUSED }
+
+        // Only 2xx means the server took the feedback. Auth failures are retried: a token or
+        // certificate can be fixed on either side, and later feedback would fail the same way.
+        // Any other client error can't succeed if the same request is sent again.
+        // Internal for the unit tests
+        internal fun feedbackOutcome(httpCode: Int): FeedbackOutcome = when (httpCode) {
+            in 200..299 -> FeedbackOutcome.DELIVERED
+            in 500..599, 401, 403, 408, 409, 429 -> FeedbackOutcome.RETRY
+            else -> FeedbackOutcome.REFUSED
+        }
 
         // Same output as the joda-time toString() used before: always milliseconds, UTC.
         // Internal, like State, for the unit tests
