@@ -281,13 +281,13 @@ private constructor(scope: ActorScope) : AbstractActor(scope) {
 
         internal enum class FeedbackOutcome { DELIVERED, RETRY, REFUSED }
 
-        // Only 2xx means the server took the feedback. Auth failures are retried: a token or
-        // certificate can be fixed on either side, and later feedback would fail the same way.
-        // Any other client error can't succeed if the same request is sent again.
+        // Only 2xx means the server took the feedback. Other client errors, 401 and 403 included,
+        // aren't retried: feedback is sent one message at a time, so a message the server keeps
+        // refusing would hold up all the feedback after it.
         // Internal for the unit tests
         internal fun feedbackOutcome(httpCode: Int): FeedbackOutcome = when (httpCode) {
             in 200..299 -> FeedbackOutcome.DELIVERED
-            in 500..599, 401, 403, 408, 409, 429 -> FeedbackOutcome.RETRY
+            in 500..599, 408, 409, 429 -> FeedbackOutcome.RETRY
             else -> FeedbackOutcome.REFUSED
         }
 
