@@ -201,12 +201,13 @@ data class ControllerBaseResponse(
     fun requireConfigData() = _links?.configData != null
     fun requireDeployment() = _links?.deploymentBase != null
     fun requireCancel() = _links?.cancelAction != null
-    fun deploymentActionId() = xxxAid("deploymentBase")
-    fun cancelActionId() = xxxAid("cancelAction")
-    private fun xxxAid(pfx: String) =
+    fun deploymentActionId() = xxxAid("deploymentBase", _links?.deploymentBase)
+    fun cancelActionId() = xxxAid("cancelAction", _links?.cancelAction)
+    // Each id comes from its own link: one response can carry both
+    private fun xxxAid(pfx: String, link: Links.Link?) =
             ".*$pfx/([a-zA-Z0-9_]+)"
             .toRegex()
-            .find(_links?.deploymentBase?.href ?: _links?.cancelAction?.href ?: "")
+            .find(link?.href ?: "")
             ?.destructured
             ?.component1()!!
 }

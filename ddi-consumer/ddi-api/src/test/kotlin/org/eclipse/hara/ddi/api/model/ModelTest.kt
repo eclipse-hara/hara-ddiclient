@@ -53,6 +53,21 @@ class ModelTest {
     }
 
     @Test
+    fun controllerBaseWithADeploymentAndACancel() {
+        val response = gson.fromJson(
+            """
+            {"config":{"polling":{"sleep":"00:00:30"}},
+             "_links":{"deploymentBase":{"href":"$BASE/deploymentBase/42?c=-2129030598"},
+                       "cancelAction":{"href":"$BASE/cancelAction/7"}}}
+            """, ControllerBaseResponse::class.java)
+
+        assertTrue(response.requireDeployment())
+        assertTrue(response.requireCancel())
+        assertEquals(response.deploymentActionId(), "42")
+        assertEquals(response.cancelActionId(), "7")
+    }
+
+    @Test
     fun controllerBaseWithNothingToDo() {
         val response = gson.fromJson(
             """{"config":{"polling":{"sleep":"00:00:30"}},"_links":{}}""", ControllerBaseResponse::class.java)

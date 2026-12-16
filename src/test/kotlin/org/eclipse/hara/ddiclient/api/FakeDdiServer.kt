@@ -32,7 +32,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * once the client has closed the current one. Each deployment has one software module with one
  * artifact, served with its SHA-1, MD5 and SHA-256 hashes and, unless the artifact says otherwise,
  * both download links. The server records every deployment feedback the client sends, and
- * answers it with [feedbackStatus].
+ * answers it with [feedbackStatus]. It can also ask the client to cancel an action: see
+ * [cancelAction].
  *
  * [startClient] starts a client against it; [close] stops those clients and the server.
  */
@@ -67,7 +68,7 @@ class FakeDdiServer : AutoCloseable {
         ROOT_RELATIVE,
     }
 
-    /** A deployment feedback, as the client sent it. */
+    /** A deployment or cancel feedback, as the client sent it. */
     data class Feedback(val actionId: String, val execution: String, val finished: String, val details: List<String>)
 
     private val server = MockWebServer()
@@ -75,6 +76,8 @@ class FakeDdiServer : AutoCloseable {
     private val queue = mutableListOf<Deployment>()
     private val closed = ConcurrentHashMap<String, CompletableFuture<Feedback>>()
     private val received = mutableListOf<Feedback>()
+    private val cancelReceived = mutableListOf<Feedback>()
+    private val cancelAnswered = ConcurrentHashMap<String, CompletableFuture<Feedback>>()
     private val downloads = mutableListOf<String>()
     private val pollCount = AtomicInteger()
     private val clients = mutableListOf<HaraClient>()
@@ -101,6 +104,29 @@ class FakeDdiServer : AutoCloseable {
      */
     @Volatile
     var feedbackStatus: (Feedback) -> Int = { HttpURLConnection.HTTP_OK }
+
+    /**
+     * The action the server asks the client to cancel; null, the default, for none. While it is
+     * set, every poll carries a cancelAction link for it. Like hawkBit, the link replaces the
+     * deploymentBase link of the current deployment when that is the action to cancel, unless
+     * [cancelNextToDeployment] is true. A closing cancel feedback ends the cancel, like in
+     * hawkBit: the link and the canceled deployment are no longer offered.
+     */
+    @Volatile
+    var cancelAction: String? = null
+
+    /**
+     * False (the default): like hawkBit, which links only its one active action, a poll carries
+     * a deploymentBase link or a cancelAction link for an action, not both. True: the poll carries
+     * the deploymentBase link of the current deployment next to the cancelAction link, which the
+     * DDI links allow.
+     */
+    @Volatile
+    var cancelNextToDeployment = false
+
+    /** Every cancel feedback received so far, in order. */
+    val cancelFeedback: List<Feedback>
+        get() = synchronized(cancelReceived) { cancelReceived.toList() }
 
     /** Every deployment feedback received so far, in order. */
     val feedback: List<Feedback>
@@ -165,6 +191,13 @@ class FakeDdiServer : AutoCloseable {
         throw AssertionError("Action $actionId was never closed. Polls: $polls, feedback: $feedback", e)
     }
 
+    /** Waits until the client sends a cancel feedback for the action [actionId], and returns it. */
+    fun awaitCancelFeedback(actionId: String, timeoutSeconds: Long = 15): Feedback = try {
+        cancelAnswer(actionId).get(timeoutSeconds, TimeUnit.SECONDS)
+    } catch (e: TimeoutException) {
+        throw AssertionError("No cancel feedback for action $actionId. Polls: $polls, feedback: $feedback", e)
+    }
+
     /** Waits until the client has polled the server [count] times since it started. */
     fun awaitPolls(count: Int, timeoutSeconds: Long = 15) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
@@ -184,6 +217,8 @@ class FakeDdiServer : AutoCloseable {
 
     private fun closedAction(actionId: String) = closed.computeIfAbsent(actionId) { CompletableFuture() }
 
+    private fun cancelAnswer(actionId: String) = cancelAnswered.computeIfAbsent(actionId) { CompletableFuture() }
+
     private fun current(): Deployment? = synchronized(queue) { queue.firstOrNull() }
 
     private inner class DdiDispatcher : Dispatcher() {
@@ -198,6 +233,8 @@ class FakeDdiServer : AutoCloseable {
                 }
                 path == "$CONTROLLER/configData" -> MockResponse()
                 path.startsWith("$CONTROLLER/deploymentBase/") && path.endsWith("/feedback") -> onFeedback(path, request)
+                path.startsWith("$CONTROLLER/cancelAction/") && path.endsWith("/feedback") -> onCancelFeedback(path, request)
+                path.startsWith("$CONTROLLER/cancelAction/") -> json(cancelActionBody(path.removePrefix("$CONTROLLER/cancelAction/")))
                 deployment != null -> deploymentAnswer(deployment, request)
                 path.startsWith(ARTIFACTS) -> artifact(path.removePrefix(ARTIFACTS)).also { onDownload(path) }
                 path.startsWith(MISSING) -> MockResponse().setStatus("HTTP/1.1 404 Not Found $path").also { onDownload(path) }
@@ -209,12 +246,7 @@ class FakeDdiServer : AutoCloseable {
 
         private fun onFeedback(path: String, request: RecordedRequest): MockResponse {
             val actionId = path.removePrefix("$CONTROLLER/deploymentBase/").removeSuffix("/feedback")
-            val status = JsonParser.parseString(request.body.readUtf8()).asJsonObject.getAsJsonObject("status")
-            val feedback = Feedback(
-                actionId,
-                status.get("execution").asString,
-                status.getAsJsonObject("result").get("finished").asString,
-                status.getAsJsonArray("details").map { it.asString })
+            val feedback = feedbackOf(actionId, request)
             synchronized(received) { received += feedback }
             if (feedback.execution == "closed") {
                 // Like hawkBit: a closed action is no longer offered
@@ -222,6 +254,32 @@ class FakeDdiServer : AutoCloseable {
                 closedAction(actionId).complete(feedback)
             }
             return MockResponse().setResponseCode(feedbackStatus(feedback))
+        }
+
+        private fun onCancelFeedback(path: String, request: RecordedRequest): MockResponse {
+            val actionId = path.removePrefix("$CONTROLLER/cancelAction/").removeSuffix("/feedback")
+            val feedback = feedbackOf(actionId, request)
+            synchronized(cancelReceived) { cancelReceived += feedback }
+            if (feedback.execution == "closed") {
+                // Like hawkBit: a canceled action is no longer offered
+                synchronized(queue) {
+                    queue.removeAll { it.id == actionId }
+                    if (cancelAction == actionId) {
+                        cancelAction = null
+                    }
+                }
+            }
+            cancelAnswer(actionId).complete(feedback)
+            return MockResponse()
+        }
+
+        private fun feedbackOf(actionId: String, request: RecordedRequest): Feedback {
+            val status = JsonParser.parseString(request.body.readUtf8()).asJsonObject.getAsJsonObject("status")
+            return Feedback(
+                actionId,
+                status.get("execution").asString,
+                status.getAsJsonObject("result").get("finished").asString,
+                status.getAsJsonArray("details").map { it.asString })
         }
 
         private fun onDownload(path: String) {
@@ -239,11 +297,16 @@ class FakeDdiServer : AutoCloseable {
         }
 
         private fun controllerBase(deployment: Deployment?): String {
-            val links = deployment?.let {
-                """"deploymentBase":{"href":"$serverUrl$CONTROLLER/deploymentBase/${it.id}?c=-1"}"""
-            } ?: ""
-            return """{"config":{"polling":{"sleep":"$POLLING_SLEEP"}},"_links":{$links}}"""
+            val cancel = cancelAction
+            val offered = deployment?.takeIf { it.id != cancel || cancelNextToDeployment }
+            val links = listOfNotNull(
+                offered?.let { """"deploymentBase":{"href":"$serverUrl$CONTROLLER/deploymentBase/${it.id}?c=-1"}""" },
+                cancel?.let { """"cancelAction":{"href":"$serverUrl$CONTROLLER/cancelAction/$it"}""" })
+            return """{"config":{"polling":{"sleep":"$POLLING_SLEEP"}},"_links":{${links.joinToString(",")}}}"""
         }
+
+        // Like hawkBit, the cancel action has the id of the action it stops
+        private fun cancelActionBody(actionId: String) = """{"id":"$actionId","cancelAction":{"stopId":"$actionId"}}"""
 
         private fun deploymentBase(deployment: Deployment): String {
             val artifact = deployment.artifact
