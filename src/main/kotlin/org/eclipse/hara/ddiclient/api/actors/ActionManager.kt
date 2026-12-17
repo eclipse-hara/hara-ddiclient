@@ -109,7 +109,18 @@ private constructor(scope: ActorScope) : AbstractActor(scope) {
     }
 
     private suspend fun onCancelInfo(msg: Out.DeploymentCancelInfo, state: State) {
+        val stopId = msg.info.cancelAction.stopId
         when {
+            // A cancel for an action the client isn't running (hawkBit sends one when it offers a
+            // canceled action with a higher weight): confirmed, the running deployment goes on
+            state.inDeployment && !state.inDeployment(stopId) -> {
+                LOG.info("Cancel of action {} confirmed, action {} goes on", stopId, state.deployment!!.info.id)
+                connectionManager.send(In.CancelFeedback(
+                        CancelFeedbackRequest.newInstance(stopId,
+                                CancelFeedbackRequest.Status.Execution.closed,
+                                CancelFeedbackRequest.Status.Result.Finished.success)))
+            }
+
             !state.inDeployment && registry.currentUpdateIsCancellable() -> {
                 connectionManager.send(In.CancelFeedback(
                         CancelFeedbackRequest.newInstance(msg.info.cancelAction.stopId,
