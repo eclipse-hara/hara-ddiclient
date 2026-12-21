@@ -1,5 +1,5 @@
 /*
- * Copyright © 2017-2024  Kynetics, Inc.
+ * Copyright © 2017-2026  Kynetics, Inc. and others
  *
  * This program and the accompanying materials are made
  * available under the terms of the Eclipse Public License 2.0
@@ -21,7 +21,9 @@ interface DownloadBehavior {
      * Its value is in the [1, 2147483647] range, any attempt after 2147483647 will have index
      * 2147483647.
      * @param artifactId
-     * @param previousError the error that caused the failure of the previous download attempt
+     * @param previousError the error that caused the failure of the previous download attempt:
+     * an error while downloading the artifact, or an I/O error while verifying or storing the
+     * downloaded file. When the client stops trying, the action is closed as failed
      * @return [Try]
      */
     fun onAttempt(attempt:Int, artifactId:String, previousError:Throwable? = null): Try
