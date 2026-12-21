@@ -77,7 +77,8 @@ class HaraClientCancelTest {
         server.cancel("A")
 
         assertEquals(server.awaitCancelFeedback("A").execution, "closed", server.cancelFeedback.toString())
-        assertCancellingUpdate(true)
+        // The client confirms the cancel before it notifies the listeners
+        awaitMessage<MessageListener.Message.State.CancellingUpdate>()
         assertNoErrors()
     }
 
@@ -168,7 +169,8 @@ class HaraClientCancelTest {
 
         server.cancel("A")
         assertEquals(server.awaitCancelFeedback("A").execution, "closed", server.cancelFeedback.toString())
-        assertCancellingUpdate(true)
+        // The client confirms the cancel before it notifies the listeners
+        awaitMessage<MessageListener.Message.State.CancellingUpdate>()
         assertBNeverDownloaded()
         assertNoErrors()
         assertTrue(server.feedback.none { it.execution == "closed" }, server.feedback.toString())
