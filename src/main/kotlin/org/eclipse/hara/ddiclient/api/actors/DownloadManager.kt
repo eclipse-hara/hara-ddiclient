@@ -43,6 +43,7 @@ import org.eclipse.hara.ddi.api.model.CancelFeedbackRequest
 import org.eclipse.hara.ddiclient.api.DeploymentPermitProvider
 import org.eclipse.hara.ddiclient.api.UpdaterException
 import org.eclipse.hara.ddiclient.api.actors.FileDownloader.Companion.md5
+import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
 @OptIn(ObsoleteCoroutinesApi::class, ExperimentalCoroutinesApi::class)
@@ -117,8 +118,7 @@ private constructor(scope: ActorScope) : AbstractActor(scope) {
             .filter { md5s.contains(it.hashes.md5) }.forEach { at ->
                 val ftd = FileToDownload(at.filename, at.hashes.md5,
                     DownloadLinks.urlsOf(at, serverUrl), wd, at.size)
-                alreadyDownloaded[ftd.md5] = ftd.destination.exists() && (ftd.md5 == ftd.destination.md5() ||
-                        (ftd.destinationMd5File.exists() && ftd.md5 == ftd.destinationMd5File.readText()))
+                alreadyDownloaded[ftd.md5] = ftd.isAlreadyDownloaded()
             }
 
         if (alreadyDownloaded.isNotEmpty() && !alreadyDownloaded.values.contains(false)) {
@@ -130,6 +130,16 @@ private constructor(scope: ActorScope) : AbstractActor(scope) {
         } else {
             block()
         }
+    }
+
+    // A cached artifact that can't be read counts as not downloaded: its file downloader checks it
+    // again, and handles the error as a failed attempt
+    private fun FileToDownload.isAlreadyDownloaded(): Boolean = try {
+        destination.exists() && (md5 == destination.md5() ||
+                (destinationMd5File.exists() && md5 == destinationMd5File.readText()))
+    } catch (e: IOException) {
+        LOG.warn("Can't read the downloaded file $fileName, checking it again: ${e.javaClass.simpleName}: ${e.message}")
+        false
     }
 
     private suspend fun DeploymentPermitProvider.onAuthorizationReceive(

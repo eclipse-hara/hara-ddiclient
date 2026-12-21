@@ -264,24 +264,42 @@ private constructor(
                 fileToDownload.tempFile
             }
 
-            val md5 = file.md5()
-            val md5CheckResult = md5 == fileToDownload.md5
-            when {
+            try {
+                val md5 = file.md5()
+                val md5CheckResult = md5 == fileToDownload.md5
+                when {
 
-                fileAlreadyDownloaded && md5CheckResult -> {
-                    parent!!.send(Message.AlreadyDownloaded(channel, fileToDownload.md5))
+                    fileAlreadyDownloaded && md5CheckResult -> {
+                        parent!!.send(Message.AlreadyDownloaded(channel, fileToDownload.md5))
+                    }
+
+                    !fileAlreadyDownloaded && md5CheckResult -> {
+                        store(md5)
+                        channel.send(Message.FileChecked)
+                    }
+
+                    file.delete() -> channel.send(Message.RetryDownload("Downloaded file (${fileToDownload.fileName}) has wrong md5 sum ($md5)"))
+
+                    else -> channel.send(Message.RetryDownload("Can't remove file named ${file.name}"))
                 }
-
-                !fileAlreadyDownloaded && md5CheckResult -> {
-                    fileToDownload.onFileSaved()
-                    fileToDownload.destinationMd5File.writeText(md5)
-                    channel.send(Message.FileChecked)
-                }
-
-                file.delete() -> channel.send(Message.RetryDownload("Downloaded file (${fileToDownload.fileName}) has wrong md5 sum ($md5)"))
-
-                else -> channel.send(Message.RetryDownload("Can't remove file named ${file.name}"))
+            } catch (e: IOException) {
+                // A failed attempt, like a failed download. What it read or wrote is removed, so that no
+                // later deployment or cleanup takes it for a complete artifact
+                val reason = "Can't verify or store the file ${fileToDownload.fileName}: ${e.javaClass.simpleName}: ${e.message}"
+                LOG.warn(reason)
+                file.delete()
+                fileToDownload.destinationMd5File.delete()
+                channel.send(Message.RetryDownload(reason, e))
             }
+        }
+    }
+
+    // The artifact gets its final name last, once its <md5>.md5 is written: a file with the final
+    // name is complete, and the cleanup recognises it as the client's
+    private fun store(md5: String) {
+        fileToDownload.destinationMd5File.writeText(md5)
+        if (!fileToDownload.tempFile.renameTo(fileToDownload.destination)) {
+            throw IOException("Can't rename ${fileToDownload.tempFile.name} to ${fileToDownload.destination.name}")
         }
     }
 
