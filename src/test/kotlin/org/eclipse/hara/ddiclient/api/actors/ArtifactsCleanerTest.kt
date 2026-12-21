@@ -186,6 +186,35 @@ class ArtifactsCleanerTest {
         ArtifactsCleaner.clean(File(dir, "missing"), emptySet())
     }
 
+    @Test
+    fun removesOnlyTheClientFilesOfTheGivenArtifact() {
+        downloaded(CURRENT, OLD)
+        files("$CURRENT.downloading", "$OLD.downloading", "notes.txt")
+
+        ArtifactsCleaner.remove(dir, CURRENT)
+
+        assertEquals(names(dir), setOf(OLD, "$OLD.md5", "$OLD.downloading", "notes.txt"))
+    }
+
+    @Test
+    fun removeKeepsAFileNamedLikeTheArtifactWithoutItsMd5File() {
+        files(CURRENT, "$CURRENT.downloading")
+
+        ArtifactsCleaner.remove(dir, CURRENT)
+
+        assertEquals(names(dir), setOf(CURRENT))
+    }
+
+    @Test
+    fun removeKeepsDirectoriesNamedLikeTheArtifactFiles() {
+        File(dir, CURRENT).mkdir()
+        File(dir, "$CURRENT.md5").mkdir()
+
+        ArtifactsCleaner.remove(dir, CURRENT)
+
+        assertEquals(names(dir), setOf(CURRENT, "$CURRENT.md5"))
+    }
+
     private fun files(vararg paths: String) = paths.forEach {
         File(dir, it).apply { parentFile.mkdirs() }.writeText("content")
     }

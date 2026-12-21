@@ -93,7 +93,10 @@ private constructor(
 
     // Retrying can't help: the links come from the deployment
     private suspend fun failWithoutUsableLink() {
-        val errors = listOf("No usable download link for ${fileToDownload.fileName}")
+        fail(listOf("No usable download link for ${fileToDownload.fileName}"))
+    }
+
+    private suspend fun fail(errors: List<String>) {
         parent!!.send(Message.Error(channel, fileToDownload.md5, errors))
         notificationManager.send(MessageListener.Message.Event.Error(errors))
     }
@@ -283,13 +286,18 @@ private constructor(
                     else -> channel.send(Message.RetryDownload("Can't remove file named ${file.name}"))
                 }
             } catch (e: IOException) {
-                // A failed attempt, like a failed download. What it read or wrote is removed, so that no
-                // later deployment or cleanup takes it for a complete artifact
+                // A failed attempt, like a failed download. The client's own files of the artifact are
+                // removed, so that no later deployment or cleanup takes them for a complete artifact
                 val reason = "Can't verify or store the file ${fileToDownload.fileName}: ${e.javaClass.simpleName}: ${e.message}"
                 LOG.warn(reason)
-                file.delete()
-                fileToDownload.destinationMd5File.delete()
-                channel.send(Message.RetryDownload(reason, e))
+                ArtifactsCleaner.remove(fileToDownload.folder, fileToDownload.md5)
+                val left = listOf(fileToDownload.destination, fileToDownload.destinationMd5File).filter { it.exists() }
+                if (left.isEmpty()) {
+                    channel.send(Message.RetryDownload(reason, e))
+                } else {
+                    // Not created by the client, or not removable: the next attempt would find it again
+                    fail(listOf(reason, "Not retried: ${left.joinToString { it.name }} can't be removed from the artifacts directory"))
+                }
             }
         }
     }
@@ -297,7 +305,17 @@ private constructor(
     // The artifact gets its final name last, once its <md5>.md5 is written: a file with the final
     // name is complete, and the cleanup recognises it as the client's
     private fun store(md5: String) {
-        fileToDownload.destinationMd5File.writeText(md5)
+        val md5File = fileToDownload.destinationMd5File
+        if (md5File.exists() && !ArtifactsCleaner.isMd5FileOf(md5File, md5)) {
+            throw IOException("${md5File.name} wasn't created by the client")
+        }
+        try {
+            md5File.writeText(md5)
+        } catch (e: IOException) {
+            // Written in part by this attempt
+            md5File.delete()
+            throw e
+        }
         if (!fileToDownload.tempFile.renameTo(fileToDownload.destination)) {
             throw IOException("Can't rename ${fileToDownload.tempFile.name} to ${fileToDownload.destination.name}")
         }
