@@ -15,6 +15,7 @@ import org.eclipse.hara.ddiclient.api.FakeDdiServer.Deployment
 import org.eclipse.hara.ddiclient.api.FakeDdiServer.Link
 import org.testng.Assert.assertEquals
 import org.testng.Assert.assertTrue
+import org.testng.SkipException
 import org.testng.annotations.AfterMethod
 import org.testng.annotations.BeforeMethod
 import org.testng.annotations.Test
@@ -66,6 +67,9 @@ class HaraClientArtifactIoTest {
 
     @Test
     fun aDownloadRemovedBeforeItIsVerifiedFailsTheAction() {
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            throw SkipException("Windows doesn't remove a file that is open for writing")
+        }
         server.deploy(Deployment("1", artifact = Artifact(FIRST, "hello", mapOf("download" to Link.SLOW))), second())
         server.startClient()
         val partial = File(server.artifactsDir, "${md5("hello")}.downloading")
