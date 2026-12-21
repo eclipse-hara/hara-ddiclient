@@ -45,13 +45,21 @@ internal object ArtifactsCleaner {
 
     // delete is replaced only by the tests
     fun clean(dir: File, md5sToKeep: Set<String>, delete: (File) -> Boolean = File::delete) {
-        deleteClientFiles(dir, md5sToKeep, checkMd5Files = true, delete)
+        deleteClientFiles(dir, { it in md5sToKeep }, checkMd5Files = true, delete)
         cleanLegacyLayout(File(dir, PathResolver.ROOT), delete)
+    }
+
+    /**
+     * Removes the client's own files of the artifact [md5] from [dir], by the same rules as [clean]:
+     * `<md5>.downloading`, and `<md5>` and `<md5>.md5` only when `<md5>.md5` contains the md5.
+     */
+    fun remove(dir: File, md5: String, delete: (File) -> Boolean = File::delete) {
+        deleteClientFiles(dir, { it != md5 }, checkMd5Files = true, delete)
     }
 
     private fun deleteClientFiles(
         dir: File,
-        md5sToKeep: Set<String>,
+        keep: (String) -> Boolean,
         checkMd5Files: Boolean,
         delete: (File) -> Boolean
     ) {
@@ -60,7 +68,7 @@ internal object ArtifactsCleaner {
         // client, so an <md5> that can't be removed keeps its <md5>.md5 for the next cleanup
         val (md5Files, otherFiles) = dir.listFiles()
             .orEmpty()
-            .filter { isClientFileToRemove(it, md5sToKeep, checkMd5Files) }
+            .filter { isClientFileToRemove(it, keep, checkMd5Files) }
             .partition { it.name.endsWith(MD5_EXTENSION) }
         val notRemoved = otherFiles.filterNot { remove(it, delete) }.map { it.name }.toSet()
         md5Files
@@ -77,10 +85,10 @@ internal object ArtifactsCleaner {
         }
     }
 
-    private fun isClientFileToRemove(file: File, md5sToKeep: Set<String>, checkMd5Files: Boolean): Boolean {
+    private fun isClientFileToRemove(file: File, keep: (String) -> Boolean, checkMd5Files: Boolean): Boolean {
         val name = CLIENT_FILE_NAME.matchEntire(file.name) ?: return false
         val md5 = name.groupValues[1]
-        if (md5 in md5sToKeep || !Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) {
+        if (keep(md5) || !Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) {
             return false
         }
         return when {
@@ -91,7 +99,8 @@ internal object ArtifactsCleaner {
         }
     }
 
-    private fun isMd5FileOf(file: File, md5: String): Boolean = try {
+    // Whether file is an <md5>.md5 as the client writes it
+    fun isMd5FileOf(file: File, md5: String): Boolean = try {
         Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) &&
             file.length() == md5.length.toLong() &&
             file.readText() == md5
@@ -107,7 +116,7 @@ internal object ArtifactsCleaner {
         legacyRoot.listFiles()
             ?.filter { isRealDirectory(it) && LEGACY_ACTION_DIR_NAME.matches(it.name) }
             ?.forEach { actionDir ->
-                deleteClientFiles(actionDir, emptySet(), checkMd5Files = false, delete)
+                deleteClientFiles(actionDir, { false }, checkMd5Files = false, delete)
                 deleteIfEmpty(actionDir)
             }
         deleteIfEmpty(legacyRoot)

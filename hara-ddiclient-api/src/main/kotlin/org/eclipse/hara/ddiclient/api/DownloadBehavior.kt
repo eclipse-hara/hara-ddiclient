@@ -23,7 +23,10 @@ interface DownloadBehavior {
      * @param artifactId
      * @param previousError the error that caused the failure of the previous download attempt:
      * an error while downloading the artifact, or an I/O error while verifying or storing the
-     * downloaded file. When the client stops trying, the action is closed as failed
+     * downloaded file. When the client stops trying, the action is closed as failed. After an
+     * I/O error, this method isn't called again while a file that the client didn't create, or
+     * can't remove, holds the artifact's name in the artifacts directory: another attempt would
+     * fail the same way
      * @return [Try]
      */
     fun onAttempt(attempt:Int, artifactId:String, previousError:Throwable? = null): Try

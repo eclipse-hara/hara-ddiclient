@@ -23,10 +23,10 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * A whole client against [FakeDdiServer], with an I/O error on the artifacts directory: the
- * error counts as a failed download attempt, and the same client then installs the next
- * deployment. A directory in place of a file stands in for errors such as no space left on the
- * device or a read error.
+ * A whole client against [FakeDdiServer], with an I/O error on the artifacts directory. The error
+ * counts as a failed download attempt: the client removes only its own files of the artifact, and
+ * doesn't retry while a file it can't remove holds the artifact's name. What the failed attempt
+ * leaves is checked before the next deployment, which the same client then installs.
  */
 class HaraClientArtifactIoTest {
 
@@ -35,6 +35,7 @@ class HaraClientArtifactIoTest {
     @BeforeMethod
     fun setUp() {
         server = FakeDdiServer()
+        File(server.artifactsDir, NOTES).writeText("integrator")
     }
 
     @AfterMethod
@@ -43,96 +44,102 @@ class HaraClientArtifactIoTest {
     }
 
     @Test
-    fun aDownloadThatCanNotBeStoredFailsTheAction() {
-        server.deploy(Deployment("1", artifact = Artifact(FIRST, "hello")), second())
-        // Writing <md5>.md5 fails
-        File(server.artifactsDir, "${md5("hello")}.md5").mkdir()
-        server.startClient()
-
-        assertFailedThenNextInstalled()
-        assertNothingLeftOf("hello")
-    }
-
-    @Test
-    fun aDownloadThatCanNotBeStoredIsDownloadedAgain() {
-        server.deploy(Deployment("1", artifact = Artifact(FIRST, "hello")), second())
-        // Writing <md5>.md5 fails once: the failed attempt removes what blocked it
-        File(server.artifactsDir, "${md5("hello")}.md5").mkdir()
+    fun aDownloadRemovedBeforeItIsVerifiedIsDownloadedAgain() {
+        skipOnWindows()
+        server.deploy(Deployment("1", artifact = slowHello()))
         server.startClient(downloadBehavior = attempts(2))
+        removePartialDownload()
 
         assertEquals(server.awaitClosed("1").finished, "success", server.feedback.toString())
         assertEquals(server.downloadRequests.size, 2, server.downloadRequests.toString())
-        assertEquals(File(server.artifactsDir, "${md5("hello")}.md5").readText(), md5("hello"))
+        assertLeft(HELLO, "$HELLO.md5", NOTES)
+        assertEquals(File(server.artifactsDir, "$HELLO.md5").readText(), HELLO)
     }
 
     @Test
-    fun aDownloadRemovedBeforeItIsVerifiedFailsTheAction() {
-        if (System.getProperty("os.name").startsWith("Windows")) {
-            throw SkipException("Windows doesn't remove a file that is open for writing")
-        }
-        server.deploy(Deployment("1", artifact = Artifact(FIRST, "hello", mapOf("download" to Link.SLOW))), second())
+    fun aDownloadRemovedBeforeItIsVerifiedFailsTheActionWithoutRetries() {
+        skipOnWindows()
+        server.deploy(Deployment("1", artifact = slowHello()))
         server.startClient()
-        val partial = File(server.artifactsDir, "${md5("hello")}.downloading")
-        awaitExists(partial)
-        assertTrue(partial.delete())
+        removePartialDownload()
 
-        assertFailedThenNextInstalled()
-        assertNothingLeftOf("hello")
+        assertEquals(server.awaitClosed("1").finished, "failure", server.feedback.toString())
+        assertLeft(NOTES)
+        assertNextInstalled()
     }
 
     @Test
-    fun aCachedArtifactThatCanNotBeReadIsDownloadedAgain() {
-        server.deploy(Deployment("1", artifact = Artifact(FIRST, "hello")), second())
-        // Reading the cached <md5> fails
-        File(server.artifactsDir, md5("hello")).mkdir()
+    fun aDirectoryInPlaceOfTheMd5FileIsLeftAloneAndFailsTheAction() {
+        // Writing <md5>.md5 fails, and retrying can't help
+        File(server.artifactsDir, "$HELLO.md5").mkdir()
+        server.deploy(Deployment("1", artifact = Artifact(FIRST, "hello")))
         server.startClient(downloadBehavior = attempts(2))
 
-        assertEquals(server.awaitClosed("1").finished, "success", server.feedback.toString())
+        assertFailedNotRetried("$HELLO.md5")
         assertEquals(server.downloadRequests.size, 1, server.downloadRequests.toString())
-        assertEquals(File(server.artifactsDir, "${md5("hello")}.md5").readText(), md5("hello"))
+        assertLeft("$HELLO.md5", NOTES)
+        assertNextInstalled()
     }
 
     @Test
-    fun aCachedArtifactThatCanNotBeReadFailsTheActionWithoutRetries() {
-        server.deploy(Deployment("1", artifact = Artifact(FIRST, "hello")), second())
-        File(server.artifactsDir, md5("hello")).mkdir()
-        server.startClient()
+    fun aDirectoryInPlaceOfACachedArtifactIsLeftAloneAndFailsTheAction() {
+        // Reading the cached <md5> fails, and retrying can't help
+        File(server.artifactsDir, HELLO).mkdir()
+        server.deploy(Deployment("1", artifact = Artifact(FIRST, "hello")))
+        server.startClient(downloadBehavior = attempts(2))
 
-        assertFailedThenNextInstalled()
-        assertNothingLeftOf("hello")
+        assertFailedNotRetried(HELLO)
+        assertEquals(server.downloadRequests.size, 0, server.downloadRequests.toString())
+        assertLeft(HELLO, NOTES)
+        assertNextInstalled()
     }
 
-    private fun assertFailedThenNextInstalled() {
-        assertEquals(server.awaitClosed("1").finished, "failure", server.feedback.toString())
-        // The same client still handles the next deployment
+    private fun assertFailedNotRetried(blocking: String) {
+        val closed = server.awaitClosed("1")
+        assertEquals(closed.finished, "failure", server.feedback.toString())
+        assertTrue(closed.details.any { "Not retried: $blocking can't be removed" in it }, closed.details.toString())
+    }
+
+    // Before the next deployment, whose own cleanup could hide what the failed attempt left
+    private fun assertLeft(vararg names: String) {
+        assertEquals(server.artifactsDir.list()!!.toSet(), names.toSet())
+    }
+
+    // The same client handles the next deployment
+    private fun assertNextInstalled() {
+        server.deploy(Deployment("2", artifact = Artifact("app.bin", "world")))
         assertEquals(server.awaitClosed("2").finished, "success", server.feedback.toString())
     }
 
-    // Neither a final artifact nor a .md5 file that a later deployment or cleanup could trust
-    private fun assertNothingLeftOf(content: String) {
-        val left = server.artifactsDir.list()!!.filter { it.startsWith(md5(content)) }
-        assertEquals(left, emptyList<String>(), "files left by the failed attempt")
+    private fun removePartialDownload() {
+        val partial = File(server.artifactsDir, "$HELLO.downloading")
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!partial.exists()) {
+            if (System.currentTimeMillis() > deadline) {
+                throw AssertionError("$partial never appeared. Feedback: ${server.feedback}")
+            }
+            Thread.sleep(20)
+        }
+        assertTrue(partial.delete())
     }
 
-    private fun second() = Deployment("2", artifact = Artifact("app.bin", "world"))
+    private fun skipOnWindows() {
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            throw SkipException("Windows doesn't remove a file that is open for writing")
+        }
+    }
+
+    private fun slowHello() = Artifact(FIRST, "hello", mapOf("download" to Link.SLOW))
 
     private fun attempts(count: Int) = object : DownloadBehavior {
         override fun onAttempt(attempt: Int, artifactId: String, previousError: Throwable?) =
             if (attempt <= count) DownloadBehavior.Try.After(0) else DownloadBehavior.Try.Stop
     }
 
-    private fun awaitExists(file: File) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (!file.exists()) {
-            if (System.currentTimeMillis() > deadline) {
-                throw AssertionError("$file never appeared. Feedback: ${server.feedback}")
-            }
-            Thread.sleep(20)
-        }
-    }
-
     private companion object {
         const val FIRST = "image.bin"
+        const val NOTES = "notes.txt"
+        val HELLO = md5("hello")
 
         fun md5(content: String) = MessageDigest.getInstance("MD5")
             .digest(content.toByteArray()).joinToString("") { "%02x".format(it) }
