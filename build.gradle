@@ -1,5 +1,8 @@
+import org.gradle.process.ExecOperations
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
+import javax.inject.Inject
 
 /*
 * Copyright © 2017-2026  Kynetics, Inc. and others
@@ -216,9 +219,12 @@ project(':virtual-device'){
     // MainTest polls a real hawkBit server
     tasks.named('unitTest') {
         exclude '**/virtualdevice/MainTest*'
+        failOnNoDiscoveredTests = false
     }
 
-    mainClassName = 'org.eclipse.hara.ddiclient.virtualdevice.MainKt'
+    application {
+        mainClass = 'org.eclipse.hara.ddiclient.virtualdevice.MainKt'
+    }
 
     tasks.withType(KotlinCompile).configureEach {
         kotlinOptions.freeCompilerArgs += ["-opt-in=kotlin.RequiresOptIn"]
@@ -250,7 +256,7 @@ jacocoTestReport {
         sourceSets it.sourceSets.main
     }
 
-    executionData fileTree(project.rootDir.absolutePath).include("**/build/jacoco/test.exec")
+    executionData project(':virtual-device').tasks.named('test', Test).get()
 
     classDirectories.setFrom(files(sourceSets.main.output) +
             files(subprojects.sourceSets.main.output))
@@ -265,6 +271,11 @@ jacocoTestReport {
     }
 }
 
+abstract class DockerTask extends DefaultTask {
+    @Inject
+    abstract ExecOperations getExecOperations()
+}
+
 def dockerClientDir = new File(project.buildDir, "docker-client")
 task makeDockerContex(type: Copy) {
     group "Docker"
@@ -277,22 +288,22 @@ task makeDockerContex(type: Copy) {
 
 }
 
-task buildImage(){
+task buildImage(type: DockerTask) {
     group "Docker"
     dependsOn makeDockerContex
     doLast{
-        exec {
+        execOperations.exec {
             workingDir dockerClientDir
             commandLine "docker", "build", ".", "--tag", "hara-virtual-device:$app_version"
         }
     }
 }
 
-task stopHawkbitServer() {
+task stopHawkbitServer(type: DockerTask) {
     group 'testing'
     doFirst {
         if (!keep_test_container_alive) {
-            exec {
+            execOperations.exec {
                 workingDir 'docker/test/'
                 commandLine 'docker', 'compose', 'down'
             }
@@ -300,17 +311,17 @@ task stopHawkbitServer() {
     }
 }
 
-task restartHawkbitServer() {
+task restartHawkbitServer(type: DockerTask) {
     group 'testing'
     doFirst {
-        exec {
+        execOperations.exec {
             workingDir 'docker/test/'
             commandLine 'docker', 'compose', 'down'
         }
     }
 
     doLast{
-        exec {
+        execOperations.exec {
             workingDir 'docker/test/'
             commandLine 'docker', 'compose', 'up', '--detach'
         }
