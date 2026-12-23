@@ -26,6 +26,8 @@ import org.eclipse.hara.ddiclient.api.DownloadBehavior
 import java.lang.StringBuilder
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
 
@@ -291,7 +293,7 @@ private constructor(
                 val reason = "Can't verify or store the file ${fileToDownload.fileName}: ${e.javaClass.simpleName}: ${e.message}"
                 LOG.warn(reason)
                 ArtifactsCleaner.remove(fileToDownload.folder, fileToDownload.md5)
-                val left = listOf(fileToDownload.destination, fileToDownload.destinationMd5File).filter { it.exists() }
+                val left = listOf(fileToDownload.destination, fileToDownload.destinationMd5File).filter { it.isTaken() }
                 if (left.isEmpty()) {
                     channel.send(Message.RetryDownload(reason, e))
                 } else {
@@ -306,7 +308,7 @@ private constructor(
     // name is complete, and the cleanup recognises it as the client's
     private fun store(md5: String) {
         val md5File = fileToDownload.destinationMd5File
-        if (md5File.exists() && !ArtifactsCleaner.isMd5FileOf(md5File, md5)) {
+        if (md5File.isTaken() && !ArtifactsCleaner.isMd5FileOf(md5File, md5)) {
             throw IOException("${md5File.name} wasn't created by the client")
         }
         try {
@@ -316,10 +318,17 @@ private constructor(
             md5File.delete()
             throw e
         }
+        // The rename would replace an entry the client didn't create
+        if (fileToDownload.destination.isTaken()) {
+            throw IOException("${fileToDownload.destination.name} is already in the artifacts directory")
+        }
         if (!fileToDownload.tempFile.renameTo(fileToDownload.destination)) {
             throw IOException("Can't rename ${fileToDownload.tempFile.name} to ${fileToDownload.destination.name}")
         }
     }
+
+    // Whether an entry has this name, a symbolic link included, even one whose target is missing
+    private fun File.isTaken() = Files.exists(toPath(), NOFOLLOW_LINKS)
 
     override suspend fun stopActor() {
         runCatching {

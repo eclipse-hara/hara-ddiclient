@@ -14,12 +14,15 @@ import org.eclipse.hara.ddiclient.api.FakeDdiServer.Artifact
 import org.eclipse.hara.ddiclient.api.FakeDdiServer.Deployment
 import org.eclipse.hara.ddiclient.api.FakeDdiServer.Link
 import org.testng.Assert.assertEquals
+import org.testng.Assert.assertFalse
 import org.testng.Assert.assertTrue
 import org.testng.SkipException
 import org.testng.annotations.AfterMethod
 import org.testng.annotations.BeforeMethod
 import org.testng.annotations.Test
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.security.MessageDigest
 
 /**
@@ -31,16 +34,19 @@ import java.security.MessageDigest
 class HaraClientArtifactIoTest {
 
     private lateinit var server: FakeDdiServer
+    private lateinit var outside: File
 
     @BeforeMethod
     fun setUp() {
         server = FakeDdiServer()
         File(server.artifactsDir, NOTES).writeText("integrator")
+        outside = Files.createTempDirectory("hara-artifact-io-outside").toFile()
     }
 
     @AfterMethod
     fun tearDown() {
         server.close()
+        outside.deleteRecursively()
     }
 
     @Test
@@ -92,6 +98,47 @@ class HaraClientArtifactIoTest {
         assertEquals(server.downloadRequests.size, 0, server.downloadRequests.toString())
         assertLeft(HELLO, NOTES)
         assertNextInstalled()
+    }
+
+    @Test
+    fun aDanglingLinkInPlaceOfTheMd5FileIsLeftAloneAndFailsTheAction() {
+        // Writing <md5>.md5 would write through the link
+        val target = File(outside, "target")
+        danglingLink("$HELLO.md5", target)
+        server.deploy(Deployment("1", artifact = Artifact(FIRST, "hello")))
+        server.startClient(downloadBehavior = attempts(2))
+
+        assertFailedNotRetried("$HELLO.md5")
+        assertEquals(server.downloadRequests.size, 1, server.downloadRequests.toString())
+        assertLeft("$HELLO.md5", NOTES)
+        assertTrue(Files.isSymbolicLink(File(server.artifactsDir, "$HELLO.md5").toPath()))
+        assertFalse(target.exists(), "written through the link")
+        assertNextInstalled()
+    }
+
+    @Test
+    fun aDanglingLinkInPlaceOfTheArtifactIsLeftAloneAndFailsTheAction() {
+        // Storing the download would replace the link
+        danglingLink(HELLO, File(outside, "target"))
+        server.deploy(Deployment("1", artifact = Artifact(FIRST, "hello")))
+        server.startClient(downloadBehavior = attempts(2))
+
+        assertFailedNotRetried(HELLO)
+        assertEquals(server.downloadRequests.size, 1, server.downloadRequests.toString())
+        assertLeft(HELLO, NOTES)
+        assertTrue(Files.isSymbolicLink(File(server.artifactsDir, HELLO).toPath()))
+        assertNextInstalled()
+    }
+
+    private fun danglingLink(name: String, target: File) {
+        try {
+            Files.createSymbolicLink(File(server.artifactsDir, name).toPath(), target.toPath())
+        } catch (e: UnsupportedOperationException) {
+            throw SkipException("Symbolic links not supported: $e")
+        } catch (e: IOException) {
+            // Windows without the privilege to create symbolic links
+            throw SkipException("Can't create a symbolic link: $e")
+        }
     }
 
     private fun assertFailedNotRetried(blocking: String) {
